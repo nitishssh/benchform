@@ -19,7 +19,8 @@ const paths={
  list:'M9 5h13M9 12h13M9 19h13M2 4h2v3M2 11h3l-3 3h3M2 18h3v3H2',
  rotate:'M5 14a7 7 0 1 1 12 2M5 11c-9 7-1 11 10 4S22 6 20 6M3 14l1 4 4-1',
  check:'M3 12l6 6L21 5',fit:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
- play:'M6 3 21 12 6 21Z',pause:'M8 4v16M16 4v16'
+ play:'M6 3 21 12 6 21Z',pause:'M8 4v16M16 4v16',
+ reload:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5'
 }
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
 all('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
@@ -40,7 +41,7 @@ camera.up.set(0,0,1)
 const controls=new OrbitControls(camera,canvas),sun=new T.DirectionalLight(0xfff9f6,1.74)
 sun.position.set(-2,-3,6);scene.add(group,marks,sun,new T.HemisphereLight(0xffffff,0xe4e4ee,1.84))
 const cut=new T.Plane(),ray=new T.Raycaster(),hidden=new Set(),expanded=new Set()
-let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false
+let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false
 const invalidate=()=>pending=true
 controls.addEventListener('change',invalidate)
 controls.addEventListener('end',()=>{if(model)bars()});canvas.addEventListener('webglcontextrestored',invalidate)
@@ -170,6 +171,16 @@ function draw(){
  document.title=model.title+' · Benchform';$('#history').textContent='v'+model.versions.length
  $('#test').hidden=!model.joint;fit();refresh();bars();panel()
 }
+function setStale(stale,announce=false){
+ const changed=stale&&!modelStale
+ modelStale=!!stale
+ const b=$('#reload')
+ if(b){
+  b.classList.toggle('stale',modelStale)
+  b.setAttribute('aria-label',modelStale?'model.py changed · Reload':'Reload model.py')
+ }
+ if(announce&&changed)tell('model.py updated on disk — click Reload to refresh',5000)
+}
 async function load(p){
  if(busy)return
  busy=true;side.inert=true;tell(p?'Updating design…':'Loading design…',0)
@@ -177,11 +188,33 @@ async function load(p){
   const r=await fetch(p?'save':'scene',p?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p,revision:model.versions.length})}:{})
   const data=await r.json();if(!r.ok)throw Error(data.error)
   if(!model&&data.parts.length)expanded.add(data.parts[0].id)
-  model=data;draft=null;draw();tell(p?'Saved · v'+model.versions.length:'')
+  model=data;draft=null;setStale(data.modelChanged);draw();tell(p?'Saved · v'+model.versions.length:'')
   if(!p&&['#try','#workshop'].includes(location.hash))queueMicrotask(()=>{switchMode(1)})
  }catch(e){tell(e.message,model?4200:0)}
  finally{busy=false;side.inert=false}
 }
+async function reloadModel(){
+ if(busy||!model)return
+ busy=true;side.inert=true;tell('Reloading model.py…',0)
+ try{
+  const r=await fetch('reload',{method:'POST'})
+  const data=await r.json();if(!r.ok)throw Error(data.error)
+  model=data;draft=null;setStale(false);draw()
+  tell(data.schemaReset?'Reloaded model.py · parameters reset to new defaults':'Reloaded model.py · v'+model.versions.length)
+ }catch(e){tell(e.message,5500)}
+ finally{busy=false;side.inert=false}
+}
+async function pollStatus(){
+ if(busy||!model||document.visibilityState!=='visible')return
+ try{
+  const r=await fetch('status')
+  if(!r.ok)return
+  const st=await r.json()
+  setStale(st.modelChanged,true)
+ }catch{}
+}
+setInterval(pollStatus,2500)
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollStatus()})
 
 
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
@@ -587,7 +620,7 @@ function showWorkshop(){
   rig.scale.setScalar(span/330);rig.position.copy(bench.position);rig.position.z+=67*span/330
   applyStudy(poseIndex)
  }
- $('#share').hidden=active;$('#history').hidden=active;$('#print').hidden=active
+ $('#share').hidden=active;$('#history').hidden=active;$('#print').hidden=active;$('#reload').hidden=active
  $('#test').hidden=active||!model.joint
 }
 function clearProbe(){
@@ -889,7 +922,7 @@ function pop(k,pos=''){
 document.addEventListener('pointerdown',e=>{if(!popup.contains(e.target)&&!e.target.closest('header,#bottom,#tools,footer'))closePop();$('#tip').hidden=true})
 all('nav button').forEach((b,i)=>b.onclick=()=>switchMode(i))
 click('print',()=>switchMode(2));click('test',()=>{switchMode(1);if(!model.hasStudy||study)play()})
-click('share',()=>pop('share'));click('history',()=>pop('history'));click('comment',()=>pop('comment'));click('commentsMore',()=>pop('notes'));click('ask',()=>pop('request','low'));click('new',()=>pop('new','left'));click('rotateHint',play)
+click('share',()=>pop('share'));click('history',()=>pop('history'));click('reload',reloadModel);click('comment',()=>pop('comment'));click('commentsMore',()=>pop('notes'));click('ask',()=>pop('request','low'));click('new',()=>pop('new','left'));click('rotateHint',play)
 window.addEventListener('keydown',e=>{
  if(!model)return
  if(e.key==='Escape'){closePop();measure=false;tool='';reset();bars();panel();return}
