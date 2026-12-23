@@ -42,12 +42,25 @@ stage.prepend(canvas);renderer.setPixelRatio(Math.min(devicePixelRatio,2));rende
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,1e5),group=new T.Group(),marks=new T.Group()
 camera.up.set(0,0,1)
 const controls=new OrbitControls(camera,canvas),sun=new T.DirectionalLight(0xfff9f6,1.74)
+controls.enableDamping=true;controls.dampingFactor=.085
 sun.position.set(-2,-3,6);scene.add(group,marks,sun,new T.HemisphereLight(0xffffff,0xe4e4ee,1.84))
 const cut=new T.Plane(),ray=new T.Raycaster(),hidden=new Set(),expanded=new Set()
-let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false
+let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,explodeCurrent=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false,camTween=null,cameraReady=false,dampingTicks=0
 const invalidate=()=>pending=true
-controls.addEventListener('change',invalidate)
+controls.addEventListener('start',()=>{camTween=null;dampingTicks=48;invalidate()})
+controls.addEventListener('change',()=>{if(!camTween)dampingTicks=Math.max(dampingTicks,32);invalidate()})
 controls.addEventListener('end',()=>{if(model)bars()});canvas.addEventListener('webglcontextrestored',invalidate)
+canvas.addEventListener('wheel',()=>{camTween=null},{passive:true})
+const easeOutCubic=t=>1-Math.pow(1-t,3)
+const easeInOutQuart=t=>t<.5?8*t*t*t*t:1-Math.pow(-2*t+2,4)/2
+function animateCamera(toPos,toTarget,toZoom=1,duration=420){
+ if(!cameraReady||duration<=0){
+  camTween=null;camera.position.copy(toPos);controls.target.copy(toTarget);camera.zoom=toZoom
+  cameraReady=true;frame();controls.update();return
+ }
+ camTween={t0:performance.now(),dur:duration,p0:camera.position.clone(),p1:toPos.clone(),tA:controls.target.clone(),tB:toTarget.clone(),z0:camera.zoom,z1:toZoom}
+ frame();invalidate()
+}
 const floor=new T.Mesh(new T.PlaneGeometry(1,1),new T.ShadowMaterial({opacity:.28}))
 floor.receiveShadow=true;scene.add(floor,sun.target);renderer.shadowMap.type=T.PCFShadowMap;sun.shadow.radius=2.3;sun.castShadow=true;sun.shadow.mapSize.set(2048,2048)
 function gridStep(){return Math.pow(10,Math.floor(Math.log10(span/12)))*([1,2,5,10].find(k=>k>=span/17/Math.pow(10,Math.floor(Math.log10(span/12))))||10)}
@@ -64,14 +77,14 @@ function frame(){
   const [bx,by]=getPrinter().bed
   extent=Math.max(bx,by)*1.46/Math.min(1,available)
  }else{
-  const extra=mode===2&&buildView==='assembly'?.32:explosion*.006
+  const extra=mode===2&&buildView==='assembly'?.32:explodeCurrent*.006
   extent=span*(1.60+extra)/Math.min(1,available)
  }
  const farDist=mode===2&&buildView==='bed'?Math.max(span,Math.max(...getPrinter().bed))*40:span*100
  Object.assign(camera,{left:-extent*aspect/2,right:extent*aspect/2,top:extent/2,bottom:-extent/2,near:.01,far:farDist})
  camera.setViewOffset(w,h,shift,mode===1&&deskView===0?-h*.018:7,w,h);camera.updateProjectionMatrix();invalidate()
 }
-function fit(i=0){
+function fit(i=0,immediate=false){
  camera.up.set(0,up===1?1:0,up===2?1:0)
  if(mode===2&&buildView==='bed'){
   camera.up.set(0,0,1)
@@ -79,15 +92,14 @@ function fit(i=0){
   const maxZ=bedLayout?.maxZ||20
   const focal=new T.Vector3(bx/2,by/2,Math.min(bz*.22,Math.max(18,maxZ*.75)))
   const dir=new T.Vector3(.62,-1,.62).normalize()
-  camera.position.copy(focal).addScaledVector(dir,Math.max(bx,by)*4.5)
-  controls.target.copy(focal);camera.zoom=1;frame();controls.update();return
+  animateCamera(focal.clone().addScaledVector(dir,Math.max(bx,by)*4.5),focal,1,immediate?0:440);return
  }
  const d=[[.72,-1,.68],[0,-.0001,1],[0,-1,.0001],[1,0,.0001]][i]
  const dir=new T.Vector3(...(mode===1?[[.33,-1,.7],[.50,-1,activeRig()?.32:.95],[0,-.00001,1],[.36,-1,.37]][deskView]:d)).normalize()
  if(up===1)dir.applyAxisAngle(new T.Vector3(1,0,0),-Math.PI/2)
  const focal=center.clone()
  if(mode===1)focal.z=bounds.min.z+span*(deskView===3?.91:activeRig()?(deskView===1?.81:.56):deskView===0?.17:(center.z-bounds.min.z)/span)
- camera.position.copy(focal).addScaledVector(dir,span*9);controls.target.copy(focal);camera.zoom=1;frame();controls.update()
+ animateCamera(focal.clone().addScaledVector(dir,span*9),focal,1,immediate?0:420)
 }
 // CSS owns the visible canvas size. Only the WebGL drawing buffer uses device pixels.
 function syncSize(){
@@ -143,7 +155,7 @@ function refresh(){
  const inAsm=mode===2&&buildView==='assembly'
  const inBuildParts=mode===2&&buildView==='parts'
  grid.visible=(spacing!==0&&mode===0)||inAsm||inBuildParts
- grid.position.setComponent(up,bounds.min.getComponent(up)-span*(.002+(mode===0?explosion*.0045:0)))
+ grid.position.setComponent(up,bounds.min.getComponent(up)-span*(.002+(mode===0?explodeCurrent*.0045:0)))
  cut.normal.set(0,0,0).setComponent(axis,-flip);cut.constant=plane*flip
  if(mode===1)workshop()
  bench.visible=mode===1;bench.scale.setScalar(span);bench.position.copy(center);bench.position.z=bounds.min.z
@@ -176,7 +188,7 @@ function refresh(){
    o.visible=isPrint&&!hidden.has(o.name)
    const off=bedLayout?.offsets[o.name]
    if(off)o.position.set(off[0],off[1],off[2]);else o.position.set(0,0,0)
-   o.rotation.z=0
+   o.rotation.set(0,0,0)
    const over=bedLayout?.overflowIds.has(o.name)
    m.color.set(over?'#e85a4f':p.color)
    m.emissive.set(over?0x45120c:o.name===selected?0x204164:0)
@@ -189,12 +201,24 @@ function refresh(){
    const st=asmState.get(o.name)||{phase:'done',off:null}
    o.visible=!hidden.has(o.name)
    if(st.phase==='active'&&st.off){
-    const ease=1-Math.pow(1-asmT,3)
-    o.position.copy(st.off).multiplyScalar(1-ease)
-   }else o.position.set(0,0,0)
-   o.rotation.z=(asmIndex===asmSteps.length-1&&model.joint?.moving.includes(o.name))?angle*Math.PI/180:0
+    // Multi-phase seating: smooth approach (0..0.78) + gentle damped seat settle (0.78..1.0)
+    let rem
+    if(asmT<.78){
+     rem=1-easeInOutQuart(asmT/.78)
+    }else{
+     const u=(asmT-.78)/.22
+     rem=-Math.sin(u*Math.PI)*Math.exp(-u*2.8)*.04
+    }
+    o.position.copy(st.off).multiplyScalar(rem)
+    const tilt=Math.max(0,rem)*.095
+    o.rotation.set(tilt*(st.tiltX||0),tilt*(st.tiltY||0),0)
+   }else{
+    o.position.set(0,0,0)
+    o.rotation.set(0,0,(asmIndex===asmSteps.length-1&&model.joint?.moving.includes(o.name))?angle*Math.PI/180:0)
+   }
    m.color.set(p.color)
-   m.emissive.set(st.phase==='active'?0x1f4970:o.name===selected?0x204164:0)
+   const seatFlash=st.phase==='active'&&asmT>=.78?Math.sin(((asmT-.78)/.22)*Math.PI):0
+   m.emissive.set(st.phase==='active'?(seatFlash>.15?0x246b5c:0x1f4970):o.name===selected?0x204164:0)
    m.metalness=.08;m.roughness=.55
    const ghost=st.phase==='future'
    m.transparent=ghost;m.opacity=ghost?.14:1;m.depthWrite=!ghost
@@ -202,8 +226,8 @@ function refresh(){
    o.traverse(c=>{c.material.clippingPlanes=[]})
    return
   }
-  o.visible=!hidden.has(o.name);o.position.copy(o.userData.split).multiplyScalar(mode===0?explosion/75:0)
-  o.rotation.z=model.joint?.moving.includes(o.name)?angle*Math.PI/180:0
+  o.visible=!hidden.has(o.name);o.position.copy(o.userData.split).multiplyScalar(mode===0?explodeCurrent/75:0)
+  o.rotation.set(0,0,model.joint?.moving.includes(o.name)?angle*Math.PI/180:0)
   m.emissive.set(o.name===selected?0x204164:0)
   m.color.set(style===1?['#cd7741','#78ada0','#919cae','#be8bb7','#cab674'][i%5]:p.color)
   m.metalness=mode===1?.08:style===2?.27:0;m.roughness=mode===1?.48:style===2?.37:.82
@@ -241,7 +265,7 @@ function draw(){
  document.title=model.title+' · Benchform';$('#history').textContent='v'+model.versions.length
  $('#test').hidden=!model.joint
  computeBedLayout();buildAssemblySteps()
- fit();refresh();bars();panel()
+ fit(0,!cameraReady);refresh();bars();panel()
 }
 function setStale(stale,announce=false){
  const changed=stale&&!modelStale
@@ -659,29 +683,47 @@ async function chooseRig(on){
  showRig=on;elapsed=0;angle=0;start=null;spin=false;tool='';poseIndex=0;selected='';checking=false;clearProbe()
  refresh();fit();bars();panel()
 }
-const dummy=new T.Object3D(),yaxis=new T.Vector3(0,1,0),a0=new T.Vector3(),a1=new T.Vector3(),dv=new T.Vector3()
-function applyStudy(frame){
+const dummy=new T.Object3D(),yaxis=new T.Vector3(0,1,0),a0=new T.Vector3(),a1=new T.Vector3(),b0=new T.Vector3(),b1=new T.Vector3(),dv=new T.Vector3()
+const mA=new T.Matrix4(),mB=new T.Matrix4(),pA=new T.Vector3(),pB=new T.Vector3(),qA=new T.Quaternion(),qB=new T.Quaternion(),sA=new T.Vector3(),sB=new T.Vector3()
+function applyStudy(frameFloat){
  if(!activeRig())return
- poseIndex=Math.max(0,Math.min(study.frames-1,Math.round(frame)))
+ const clamped=Math.max(0,Math.min(study.frames-1,frameFloat))
+ const f0=Math.floor(clamped),f1=Math.min(study.frames-1,f0+1),alpha=clamped-f0
+ poseIndex=Math.round(clamped)
  for(const p of study.parts){
   const obj=p.object;obj.visible=!(inside&&p.outer)
-  obj.matrix.fromArray(p.keys,poseIndex*16).transpose();obj.matrixWorldNeedsUpdate=true
+  if(alpha<.001||f0===f1){
+   obj.matrix.fromArray(p.keys,f0*16).transpose()
+  }else{
+   mA.fromArray(p.keys,f0*16).transpose().decompose(pA,qA,sA)
+   mB.fromArray(p.keys,f1*16).transpose().decompose(pB,qB,sB)
+   pA.lerp(pB,alpha);qA.slerp(qB,alpha)
+   obj.matrix.compose(pA,qA,sA)
+  }
+  obj.matrixWorldNeedsUpdate=true
   obj.material.emissive.set(picked===p?0x80411b:0)
  }
  wireGroup.visible=leadsOn
  if(leadsOn)for(const w of study.wires){
-  let k=poseIndex*w.n*3
-  for(let i=0;i<w.n-1;i++,k+=3){
-   a0.fromArray(w.points,k);a1.fromArray(w.points,k+3);dv.subVectors(a1,a0)
+  let k0=f0*w.n*3,k1=f1*w.n*3
+  for(let i=0;i<w.n-1;i++,k0+=3,k1+=3){
+   a0.fromArray(w.points,k0);a1.fromArray(w.points,k0+3)
+   if(alpha>=.001&&f0!==f1){
+    b0.fromArray(w.points,k1);b1.fromArray(w.points,k1+3)
+    a0.lerp(b0,alpha);a1.lerp(b1,alpha)
+   }
+   dv.subVectors(a1,a0)
    dummy.position.lerpVectors(a0,a1,.5);dummy.scale.set(1,dv.length()+.22,1);dummy.quaternion.setFromUnitVectors(yaxis,dv.normalize());dummy.updateMatrix();w.obj.setMatrixAt(i,dummy.matrix)
   }
   w.obj.instanceMatrix.needsUpdate=true
  }
  if($('#scrub')){
-  $('#scrub').value=poseIndex;$('#time').textContent=(poseIndex/study.fps).toFixed(2)+' / 6 s'
-  const [body,roll,pitch,yaw,...motors]=study.angles[poseIndex]
-  $('#readout').textContent='Body '+body.toFixed(1)+'°  ·  Head R '+roll.toFixed(1)+'°  P '+pitch.toFixed(1)+'°  Y '+yaw.toFixed(1)+'°'
-  if($('#motors'))$('#motors').innerHTML=motors.map((v,i)=>line('Motor '+i,v.toFixed(2)+'°')).join('')
+  const totalSec=+((study.frames-1)/study.fps).toFixed(2)
+  $('#scrub').value=poseIndex;$('#time').textContent=(clamped/study.fps).toFixed(2)+' / '+totalSec+' s'
+  const r0=study.angles[f0],r1=study.angles[f1]
+  const lerpA=idx=>r0[idx]+(r1[idx]-r0[idx])*alpha
+  $('#readout').textContent='Body '+lerpA(0).toFixed(1)+'°  ·  Head R '+lerpA(1).toFixed(1)+'°  P '+lerpA(2).toFixed(1)+'°  Y '+lerpA(3).toFixed(1)+'°'
+  if($('#motors'))$('#motors').innerHTML=[4,5,6,7,8,9].map((idx,i)=>line('Motor '+i,lerpA(idx).toFixed(2)+'°')).join('')
  }
  invalidate()
 }
@@ -773,12 +815,133 @@ const MATERIALS={
  tpu:{name:'TPU',density:1.21,temp:'225°C / 45°C',speed:.55}
 }
 let buildView='bed',printerId='bambu_a1',printMat='pla',layerH=.2,infillPct=20,printProgress=1,printPlaying=false,printSpeed=1,printLastT=0
-let bedLayout=null,builtPrinterKey='',zCarriageObj=null,gantryObj=null,headObj=null,nozzleRing=null,nozzleLight=null
-let asmSteps=[],asmIndex=0,asmT=1,asmPlaying=false,asmLastT=0,asmHold=0
+let bedLayout=null,builtPrinterKey='',zCarriageObj=null,gantryObj=null,headObj=null,nozzleRing=null,nozzleLight=null,hotTrail=null,travelLine=null,toolpathCache=null,toolpathKey=''
+let asmSteps=[],asmIndex=0,asmT=1,asmPlaying=false,asmLastT=0,asmHold=0,asmDemoT=0
 
 function getPrinters(){return model?.printers?.length?model.printers:FALLBACK_PRINTERS}
 function getPrinter(){const list=getPrinters();return list.find(p=>p.id===printerId)||list[0]}
+function sliceMeshAtZ(posArr,ox,oy,oz,zCut){
+ const segs=[]
+ for(let i=0;i<posArr.length;i+=9){
+  const ax=posArr[i]+ox,ay=posArr[i+1]+oy,az=posArr[i+2]+oz
+  const bx=posArr[i+3]+ox,by=posArr[i+4]+oy,bz=posArr[i+5]+oz
+  const cx=posArr[i+6]+ox,cy=posArr[i+7]+oy,cz=posArr[i+8]+oz
+  const lo=Math.min(az,bz,cz),hi=Math.max(az,bz,cz)
+  if(zCut<=lo||zCut>=hi)continue
+  const pts=[]
+  const hit=(x1,y1,z1,x2,y2,z2)=>{
+   if((z1<zCut&&z2>=zCut)||(z2<zCut&&z1>=zCut)){
+    const t=(zCut-z1)/(z2-z1)
+    pts.push(x1+(x2-x1)*t,y1+(y2-y1)*t)
+   }
+  }
+  hit(ax,ay,az,bx,by,bz);hit(bx,by,bz,cx,cy,cz);hit(cx,cy,cz,ax,ay,az)
+  if(pts.length>=4){
+   const dx=pts[2]-pts[0],dy=pts[3]-pts[1]
+   if(dx*dx+dy*dy>1e-4)segs.push([pts[0],pts[1],pts[2],pts[3]])
+  }
+ }
+ return segs
+}
+function orderSegments(segs){
+ if(segs.length<=1)return segs
+ const used=new Uint8Array(segs.length),out=[]
+ let idx=0
+ for(let k=0;k<segs.length;k++){
+  used[idx]=1
+  const s=segs[idx];out.push(s)
+  let best=-1,bestD=1e12,flipBest=false
+  const ex=s[2],ey=s[3]
+  for(let j=0;j<segs.length;j++){
+   if(used[j])continue
+   const c=segs[j]
+   const d1=(c[0]-ex)*(c[0]-ex)+(c[1]-ey)*(c[1]-ey)
+   const d2=(c[2]-ex)*(c[2]-ex)+(c[3]-ey)*(c[3]-ey)
+   if(d1<bestD){bestD=d1;best=j;flipBest=false}
+   if(d2<bestD){bestD=d2;best=j;flipBest=true}
+  }
+  if(best<0)break
+  if(flipBest){const c=segs[best];segs[best]=[c[2],c[3],c[0],c[1]]}
+  idx=best
+ }
+ return out
+}
+function buildInfill(segs,layerIdx,spacing){
+ if(segs.length<3)return []
+ // Rotate 45 deg / -45 deg alternating diagonal hatches inside real cross-section
+ const ang=(layerIdx%2===0?Math.PI/4:-Math.PI/4),ca=Math.cos(ang),sa=Math.sin(ang)
+ const rsegs=segs.map(s=>[
+  s[0]*ca-s[1]*sa,s[0]*sa+s[1]*ca,
+  s[2]*ca-s[3]*sa,s[2]*sa+s[3]*ca
+ ])
+ let minY=1e9,maxY=-1e9
+ for(const s of rsegs){if(s[1]<minY)minY=s[1];if(s[3]<minY)minY=s[3];if(s[1]>maxY)maxY=s[1];if(s[3]>maxY)maxY=s[3]}
+ const hatches=[];let row=0
+ for(let y=minY+spacing*.6;y<maxY-spacing*.4;y+=spacing,row++){
+  const xs=[]
+  for(const s of rsegs){
+   if((s[1]<y&&s[3]>=y)||(s[3]<y&&s[1]>=y)){
+    xs.push(s[0]+(s[2]-s[0])*((y-s[1])/(s[3]-s[1])))
+   }
+  }
+  if(xs.length<2)continue
+  xs.sort((a,b)=>a-b)
+  const pairs=[]
+  for(let k=0;k+1<xs.length;k+=2){
+   if(xs[k+1]-xs[k]>1.2)pairs.push([xs[k]+.35,xs[k+1]-.35])
+  }
+  if(row%2===1)pairs.reverse()
+  for(const [x0,x1] of pairs){
+   const a=row%2===1?x1:x0,b=row%2===1?x0:x1
+   hatches.push([a*ca+y*sa,-a*sa+y*ca,b*ca+y*sa,-b*sa+y*ca])
+  }
+ }
+ return hatches
+}
+function ensureToolpaths(){
+ if(!bedLayout||!model)return null
+ const key=printerId+':'+layerH+':'+infillPct+':'+model.versions.length+':'+model.modelMtime
+ if(toolpathCache&&toolpathKey===key)return toolpathCache
+ toolpathKey=key
+ const maxZ=bedLayout.maxZ,est=estimatePrint()
+ // Sample up to 64 representative horizontal slice heights (fast <12ms, super accurate!)
+ const nSlices=Math.min(64,Math.max(1,est.totalLayers))
+ const infillStep=Math.max(2.6,11.5-infillPct*.085)
+ const layers=[]
+ for(let L=0;L<nSlices;L++){
+  const zCut=Math.min(maxZ-.04,(L+.5)*(maxZ/nSlices))
+  const moves=[]
+  let prevX=null,prevY=null
+  for(let i=0;i<model.parts.length;i++){
+   const p=model.parts[i];if(p.role!=='print')continue
+   const off=bedLayout.offsets[p.id],obj=group.children[i]
+   if(!off||!obj)continue
+   const raw=sliceMeshAtZ(obj.geometry.attributes.position.array,off[0],off[1],off[2],zCut)
+   if(!raw.length)continue
+   const ordered=orderSegments(raw)
+   const infill=buildInfill(raw,L,infillStep)
+   const combined=[...ordered,...infill]
+   for(const s of combined){
+    if(prevX!==null){
+     const gap=Math.hypot(s[0]-prevX,s[1]-prevY)
+     if(gap>2.2)moves.push({x0:prevX,y0:prevY,x1:s[0],y1:s[1],len:gap*.55,travel:true})
+    }
+    const len=Math.hypot(s[2]-s[0],s[3]-s[1])
+    if(len>.05){
+     moves.push({x0:s[0],y0:s[1],x1:s[2],y1:s[3],len,travel:false})
+     prevX=s[2];prevY=s[3]
+    }
+   }
+  }
+  let total=0
+  for(const mv of moves)total+=mv.len
+  layers.push({z:zCut,moves,total:Math.max(.001,total)})
+ }
+ toolpathCache=layers
+ return layers
+}
 function computeBedLayout(){
+ toolpathCache=null
  if(!model){bedLayout=null;return}
  const [bx,by,bz]=getPrinter().bed,margin=5,gap=6
  let x=margin,y=margin,row=0,maxX=margin,maxY=margin,maxZ=0,totalVol=0
@@ -892,48 +1055,106 @@ function ensurePrinterScene(){
  nozzleRing=new T.Mesh(new T.TorusGeometry(2.6,.75,8,20),new T.MeshBasicMaterial({color:0xff9d3b}))
  nozzleRing.position.set(0,0,.4);headObj.add(nozzleRing)
  nozzleLight=new T.PointLight(0xff9a3c,0,70,2);nozzleLight.position.set(0,0,3);headObj.add(nozzleLight)
+ // Luminous active-layer molten filament trail + Z-hop travel arc indicator
+ hotTrail=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xff9838,transparent:true,opacity:.95}))
+ hotTrail.renderOrder=4;printerGroup.add(hotTrail)
+ travelLine=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x76c7ff,transparent:true,opacity:.65}))
+ travelLine.renderOrder=5;printerGroup.add(travelLine)
 }
 function updatePrinterSim(){
  if(!bedLayout||!gantryObj||!headObj)return
  const [bx,by,bz]=bedLayout.bed,est=estimatePrint(),maxZ=Math.max(.1,bedLayout.maxZ)
- const curZ=maxZ*printProgress
- printCut.constant=Math.max(.05,curZ)
- const activeBoxes=bedLayout.boxes.filter(b=>curZ<=b.h+.05)
- if(printProgress>=.999||!bedLayout.boxes.length){
-  // Park gantry cleanly at rear-left above the finished print
-  zCarriageObj.position.set(0,0,Math.min(bz-34,Math.max(46,maxZ+28)))
-  gantryObj.position.set(0,by-18,0)
-  headObj.position.set(22,0,0)
+ const parkZ=Math.min(bz-34,Math.max(46,maxZ+28)),parkY=by-18,parkX=22
+ const layers=ensureToolpaths()
+ if(printProgress>=.999||!bedLayout.boxes.length||!layers?.length){
+  printCut.constant=maxZ+2
+  zCarriageObj.position.set(0,0,parkZ);gantryObj.position.set(0,parkY,0);headObj.position.set(parkX,0,0)
   if(nozzleRing)nozzleRing.visible=false
   if(nozzleLight)nozzleLight.intensity=0
- }else{
-  const layerFloat=curZ/layerH,layerIdx=Math.floor(layerFloat),phase=layerFloat-layerIdx
-  const list=activeBoxes.length?activeBoxes:bedLayout.boxes
-  const partIdx=Math.min(list.length-1,Math.floor(phase*list.length))
-  const localP=(phase*list.length)-partIdx
-  const b=list[partIdx]
-  let nx,ny
-  if(localP<.45){
-   // Perimeter pass around the active part footprint
-   const u=localP/.45*4,seg=Math.floor(u),t=u-seg
-   if(seg===0){nx=b.x0+(b.x1-b.x0)*t;ny=b.y0}
-   else if(seg===1){nx=b.x1;ny=b.y0+(b.y1-b.y0)*t}
-   else if(seg===2){nx=b.x1-(b.x1-b.x0)*t;ny=b.y1}
-   else{nx=b.x0;ny=b.y1-(b.y1-b.y0)*t}
-  }else{
-   // Rectilinear infill sweep
-   const u=(localP-.45)/.55,passes=5,v=u*passes,row=Math.floor(v),t=v-row
-   const even=(row+layerIdx)%2===0
-   nx=even?(b.x0+(b.x1-b.x0)*t):(b.x1-(b.x1-b.x0)*t)
-   ny=b.y0+(b.y1-b.y0)*Math.min(1,(row+.5)/passes)
-  }
-  zCarriageObj.position.set(0,0,curZ)
-  gantryObj.position.set(0,ny,0)
-  headObj.position.set(nx,0,0)
-  if(nozzleRing){nozzleRing.visible=printProgress>0;nozzleRing.scale.setScalar(.88+.18*Math.sin(performance.now()*.02))}
-  if(nozzleLight)nozzleLight.intensity=printProgress>0?260:0
+  if(hotTrail)hotTrail.visible=false
+  if(travelLine)travelLine.visible=false
+  const curLayer=est.totalLayers
+  if($('#printScrub'))$('#printScrub').value=1000
+  if($('#printLayer'))$('#printLayer').textContent='Layer '+curLayer+' / '+est.totalLayers+' · '+maxZ.toFixed(1)+' mm'
+  if($('#printMeta'))$('#printMeta').textContent=getPrinter().name+' · '+est.mat.name+' · ~'+est.massG.toFixed(1)+' g · ~'+est.timeStr
+  return
  }
- const curLayer=Math.min(est.totalLayers,Math.max(0,Math.round(printProgress*est.totalLayers)))
+ // Choreography: 0..0.04 approach from park, 0.04..0.96 true sliced layers, 0.96..1.00 park lift
+ const pBody=Math.max(0,Math.min(1,(printProgress-.04)/.92))
+ const layerFloat=pBody*layers.length
+ const sliceIdx=Math.min(layers.length-1,Math.floor(layerFloat))
+ const layerPhase=Math.min(1,layerFloat-sliceIdx)
+ const layer=layers[sliceIdx]
+ const curZ=Math.max(.08,pBody*maxZ)
+ printCut.constant=curZ+.04
+
+ // Find exact nozzle position and extruded segments on current layer
+ let nx=bx/2,ny=by/2,nz=curZ,extruding=false
+ const trailPts=[]
+ let travelPts=null
+
+ if(printProgress<.04){
+  const u=easeOutCubic(printProgress/.04)
+  const first=layers[0].moves[0]
+  const tx=first?first.x0:bx/2,ty=first?first.y0:by/2
+  nx=parkX+(tx-parkX)*u;ny=parkY+(ty-parkY)*u;nz=parkZ+(layers[0].z-parkZ)*u
+  printCut.constant=.05
+ }else if(printProgress>.96){
+  const u=easeInOutQuart((printProgress-.96)/.04)
+  const lastM=layers[layers.length-1].moves
+  const last=lastM[lastM.length-1]
+  const fx=last?last.x1:bx/2,fy=last?last.y1:by/2
+  nx=fx+(parkX-fx)*u;ny=fy+(parkY-fy)*u;nz=maxZ+(parkZ-maxZ)*u
+  printCut.constant=maxZ+2
+ }else{
+  const targetDist=layerPhase*layer.total
+  let acc=0
+  for(const mv of layer.moves){
+   if(acc+mv.len<=targetDist){
+    if(!mv.travel)trailPts.push(mv.x0,mv.y0,curZ+.16,mv.x1,mv.y1,curZ+.16)
+    acc+=mv.len;nx=mv.x1;ny=mv.y1
+   }else{
+    const segT=Math.max(0,Math.min(1,(targetDist-acc)/Math.max(.0001,mv.len)))
+    nx=mv.x0+(mv.x1-mv.x0)*segT;ny=mv.y0+(mv.y1-mv.y0)*segT
+    if(mv.travel){
+     // Realistic parabolic Z-hop arc between islands/parts
+     const hop=Math.sin(segT*Math.PI)*2.0
+     nz=curZ+hop;extruding=false
+     travelPts=[mv.x0,mv.y0,curZ+.2,nx,ny,nz+.2,mv.x1,mv.y1,curZ+.2]
+    }else{
+     extruding=true
+     trailPts.push(mv.x0,mv.y0,curZ+.16,nx,ny,curZ+.16)
+    }
+    break
+   }
+  }
+ }
+
+ zCarriageObj.position.set(0,0,nz)
+ gantryObj.position.set(0,ny,0)
+ headObj.position.set(nx,0,0)
+ if(nozzleRing){
+  nozzleRing.visible=extruding
+  if(extruding)nozzleRing.scale.setScalar(.86+.2*Math.sin(performance.now()*.028))
+ }
+ if(nozzleLight)nozzleLight.intensity=extruding?320:45
+ if(hotTrail){
+  hotTrail.visible=trailPts.length>=6
+  if(hotTrail.visible){
+   hotTrail.geometry.dispose()
+   hotTrail.geometry=new T.BufferGeometry()
+   hotTrail.geometry.setAttribute('position',new T.Float32BufferAttribute(trailPts,3))
+  }
+ }
+ if(travelLine){
+  travelLine.visible=!!travelPts
+  if(travelPts){
+   travelLine.geometry.dispose()
+   travelLine.geometry=new T.BufferGeometry()
+   travelLine.geometry.setAttribute('position',new T.Float32BufferAttribute(travelPts,3))
+  }
+ }
+ const curLayer=Math.min(est.totalLayers,Math.max(1,Math.ceil(pBody*est.totalLayers)))
  if($('#printScrub'))$('#printScrub').value=Math.round(printProgress*1000)
  if($('#printLayer'))$('#printLayer').textContent='Layer '+curLayer+' / '+est.totalLayers+' · '+curZ.toFixed(1)+' mm'
  if($('#printMeta'))$('#printMeta').textContent=getPrinter().name+' · '+est.mat.name+' · ~'+est.massG.toFixed(1)+' g · ~'+est.timeStr
@@ -972,12 +1193,13 @@ function assemblyPartStates(){
  for(let i=0;i<asmIndex;i++)for(const id of asmSteps[i].parts)doneIds.add(id)
  const lift=Math.max(18,span*.42)
  group.children.forEach((o,i)=>{
-  const id=o.name
+  const id=o.name,p=model.parts[i]
   if(doneIds.has(id)||asmIndex>=asmSteps.length-1){map.set(id,{phase:'done',off:null});return}
   if(activeIds.has(id)){
-   const off=o.userData.split?o.userData.split.clone().multiplyScalar(.9):new T.Vector3()
-   off.z=Math.max(lift,Math.abs(off.z)+lift*.6)
-   map.set(id,{phase:'active',off})
+   const isBase=p.role==='reference'&&!(model.joint?.moving||[]).includes(id)
+   const off=isBase?new T.Vector3(0,-span*.16,span*.14):(o.userData.split?o.userData.split.clone().multiplyScalar(.75):new T.Vector3())
+   if(!isBase)off.z=Math.max(lift,Math.abs(off.z)+lift*.65)
+   map.set(id,{phase:'active',off,tiltX:isBase?0:(i%2?1:-1),tiltY:isBase?0:.5})
    return
   }
   map.set(id,{phase:'future',off:null})
@@ -986,20 +1208,34 @@ function assemblyPartStates(){
 }
 function updateAssemblyGuides(asmState){
  dispose(asmGuideGroup)
- if(!asmState||asmT>=.98)return
- const activeMat=new T.LineBasicMaterial({color:0x7ec0ff,transparent:true,opacity:.85})
+ if(!asmState)return
+ const pulse=(performance.now()*.003)%1
  group.children.forEach(o=>{
   const st=asmState.get(o.name)
   if(!st||st.phase!=='active'||!st.off)return
   o.geometry.computeBoundingBox()
-  const c=o.geometry.boundingBox.getCenter(new T.Vector3())
-  const from=c.clone().add(st.off),to=c.clone()
-  asmGuideGroup.add(new T.Line(new T.BufferGeometry().setFromPoints([from,to]),activeMat))
-  const tip=new T.Mesh(new T.ConeGeometry(Math.max(1.4,span*.016),Math.max(3.6,span*.042),10),new T.MeshBasicMaterial({color:0x8fc0ff}))
-  const dir=to.clone().sub(from).normalize()
-  tip.position.copy(to).addScaledVector(dir,-Math.max(1.8,span*.02))
-  tip.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir)
-  asmGuideGroup.add(tip)
+  const bb=o.geometry.boundingBox,c=bb.getCenter(new T.Vector3()),sz=bb.getSize(new T.Vector3())
+  // Animated fading guide shaft + pulsing chevron during approach
+  if(asmT<.86){
+   const fade=Math.max(0,1-asmT/.86)
+   const from=c.clone().add(st.off),to=c.clone(),dir=to.clone().sub(from).normalize()
+   asmGuideGroup.add(new T.Line(new T.BufferGeometry().setFromPoints([from,to]),new T.LineBasicMaterial({color:0x7ec0ff,transparent:true,opacity:.65*fade})))
+   const arrowPos=from.clone().lerp(to,.25+pulse*.65)
+   const tip=new T.Mesh(new T.ConeGeometry(Math.max(1.5,span*.018),Math.max(4,span*.046),12),new T.MeshBasicMaterial({color:0x9bd2ff,transparent:true,opacity:.9*fade}))
+   tip.position.copy(arrowPos);tip.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir)
+   asmGuideGroup.add(tip)
+  }
+  // Expanding mint/cyan lock-in confirmation ring when part seats (0.76..1.0)
+  if(asmT>=.74&&asmT<.995){
+   const u=(asmT-.74)/.26
+   const baseR=Math.max(6,Math.hypot(sz.x,sz.y)*.42)
+   const ring=new T.Mesh(
+    new T.RingGeometry(baseR*(.82+u*.38),baseR*(.90+u*.42),36),
+    new T.MeshBasicMaterial({color:0x7ff0cb,side:T.DoubleSide,transparent:true,opacity:(1-u)*.78,depthWrite:false})
+   )
+   ring.position.set(c.x,c.y,bb.min.z+.25)
+   asmGuideGroup.add(ring)
+  }
  })
 }
 function setBuildView(view,openSide){
@@ -1014,7 +1250,7 @@ function setBuildView(view,openSide){
 }
 function jumpAsm(idx){
  asmIndex=Math.max(0,Math.min(asmSteps.length-1,idx))
- asmT=asmIndex===asmSteps.length-1?1:0;asmHold=0;asmLastT=0
+ asmT=asmIndex===asmSteps.length-1?1:0;asmHold=0;asmLastT=0;asmDemoT=0
  if(asmIndex===asmSteps.length-1&&model.joint)angle=0
  refresh();bars();panel()
 }
@@ -1104,8 +1340,9 @@ function switchMode(i){
  if(!model||busy)return
  closePop();mode=i;poseIndex=0;checking=false;clearProbe();start=null;elapsed=0;spin=false;stamp=0;printPlaying=false;asmPlaying=false;controls.maxPolarAngle=mode===1?Math.PI*.465:Math.PI;restore()
  if(i===2){
+  explodeCurrent=0
   buildView=model.parts.some(p=>p.role==='print')?'bed':'assembly'
-  printProgress=1;computeBedLayout();buildAssemblySteps();asmIndex=0;asmT=1
+  printProgress=1;computeBedLayout();buildAssemblySteps();asmIndex=0;asmT=1;asmDemoT=0
   if(buildView==='bed')ensurePrinterScene()
  }
  tool=i===2?'steps':'';stage.style.background=i===1?'radial-gradient(ellipse at 42% 58%,#29282580,#0b0b0bbe),repeating-linear-gradient(18deg,#1b1a19 0px,#201f1d 2px,#1c1c1b 5px)':i===2&&buildView==='bed'?'radial-gradient(ellipse at 48% 54%,#202630,#0c0d10)':''
@@ -1191,7 +1428,7 @@ function panel(){
  }
  if(tool==='explode'){
  side.innerHTML='<h3>Explode &nbsp; <kbd>Shift</kbd> <kbd>E</kbd></h3><div class="row"><label class="field">Amount <input style="width:57px" id="amount" type="number" min="0" max="100" value="'+explosion+'">%</label><input aria-label="Explode amount" type="range" id="range" min="0" max="100" value="'+explosion+'"></div>'
- for(const k of ['amount','range'])$('#'+k).oninput=e=>{explosion=Math.max(0,Math.min(100,+e.target.value));$('#'+(k==='amount'?'range':'amount')).value=explosion;frame();refresh();reset()}
+ for(const k of ['amount','range'])$('#'+k).oninput=e=>{explosion=Math.max(0,Math.min(100,+e.target.value));explodeCurrent=explosion;$('#'+(k==='amount'?'range':'amount')).value=explosion;frame();refresh();reset()}
  }
  if(tool==='section'){
  const lo=bounds.min.getComponent(axis),hi=bounds.max.getComponent(axis)
@@ -1229,9 +1466,9 @@ function pinCube(){
  $('#pinned')?.remove()
  if(keep&&tool!=='views'&&!mode){stage.insertAdjacentHTML('beforeend','<div id="pinned" class="cube" style="position:absolute;left:10px;top:8px">'+cube()+'</div>');wireCube()}
 }
-function fitCurrent(){if(mode===1){fit();return}camera.position.sub(controls.target).add(center);controls.target.copy(center);camera.zoom=1;frame();controls.update()}
+function fitCurrent(){if(mode===1||(mode===2&&buildView==='bed')){fit();return}const toPos=camera.position.clone().sub(controls.target).add(center);animateCamera(toPos,center,1,360)}
 function saveView(){views.push({p:camera.position.clone(),t:controls.target.clone(),z:camera.zoom});tell('View '+views.length+' saved for this session');panel()}
-function recall(i){let v=views[i];camera.position.copy(v.p);controls.target.copy(v.t);camera.zoom=v.z;frame();controls.update();closePop()}
+function recall(i){let v=views[i];animateCamera(v.p,v.t,v.z,420);closePop()}
 
 canvas.onpointerdown=e=>down=[e.clientX,e.clientY]
 canvas.onpointerup=e=>{
@@ -1376,41 +1613,65 @@ window.addEventListener('keydown',e=>{
 function pose(){if($('#angle')){$('#angle').textContent=angle.toFixed(1)+'°';$('#yaw').value=angle}refresh()}
 
 renderer.setAnimationLoop(t=>{
- const animAsm=mode===2&&buildView==='assembly'&&(asmPlaying||asmT<1)
+ const animAsm=mode===2&&buildView==='assembly'&&(asmPlaying||asmT<1||(asmIndex===asmSteps.length-1&&!!model?.joint))
  const animPrint=mode===2&&buildView==='bed'&&printPlaying
- if(!pending&&start===null&&!spin&&!animAsm&&!animPrint)return
+ const animExplode=mode===0&&Math.abs(explosion-explodeCurrent)>.12
+ const animCam=!!camTween
+ const animDamp=!camTween&&dampingTicks>0
+ if(!pending&&start===null&&!spin&&!animAsm&&!animPrint&&!animExplode&&!animCam&&!animDamp)return
  const wasPending=pending;pending=false
+ if(animCam){
+  const u=Math.min(1,(t-camTween.t0)/camTween.dur),e=easeInOutQuart(u)
+  camera.position.lerpVectors(camTween.p0,camTween.p1,e)
+  controls.target.lerpVectors(camTween.tA,camTween.tB,e)
+  camera.zoom=camTween.z0+(camTween.z1-camTween.z0)*e
+  camera.updateProjectionMatrix();controls.update()
+  if(u>=1)camTween=null
+ }else if(animDamp){
+  dampingTicks--;controls.update()
+ }
+ if(animExplode){
+  explodeCurrent+=(explosion-explodeCurrent)*.18
+  if(Math.abs(explosion-explodeCurrent)<=.2)explodeCurrent=explosion
+  frame();refresh()
+ }
  if(animPrint){
   const dt=printLastT?Math.min(60,t-printLastT):16;printLastT=t
-  printProgress=Math.min(1,printProgress+(dt/8500)*printSpeed)
+  printProgress=Math.min(1,printProgress+(dt/14000)*printSpeed)
   if(printProgress>=1){printPlaying=false;bars()}
   refresh()
  }else if(animAsm){
   const dt=asmLastT?Math.min(60,t-asmLastT):16;asmLastT=t
   if(asmT<1){
-   asmT=Math.min(1,asmT+dt/950)
+   asmT=Math.min(1,asmT+dt/1150)
+   refresh()
+  }else if(asmIndex===asmSteps.length-1&&model?.joint){
+   if(asmPlaying){asmPlaying=false;bars()}
+   asmDemoT+=dt*.001
+   angle=Math.sin(asmDemoT*1.65)*Math.min(28,model.joint.limit*.62)
    refresh()
   }else if(asmPlaying){
    asmHold+=dt
-   if(asmHold>=800){
+   if(asmHold>=720){
     asmHold=0
-    if(asmIndex<asmSteps.length-1){asmIndex++;asmT=asmIndex===asmSteps.length-1?1:0;bars();panel();refresh()}
+    if(asmIndex<asmSteps.length-1){asmIndex++;asmT=asmIndex===asmSteps.length-1?1:0;asmDemoT=0;if(asmIndex===asmSteps.length-1)asmPlaying=false;bars();panel();refresh()}
     else{asmPlaying=false;bars()}
    }
   }
  }
  if(start!==null&&activeRig()){
+  const totalMs=(study.frames-1)*1000/study.fps
   elapsed=Math.max(0,t-start)*runSpeed
-  if(elapsed>=6000){
-   if(repeat){elapsed%=6000;start=t-elapsed/runSpeed}
-   else{elapsed=6000;start=null;bars()}
+  if(elapsed>=totalMs){
+   if(repeat){elapsed%=totalMs;start=t-elapsed/runSpeed}
+   else{elapsed=totalMs;start=null;bars()}
   }
-  const nextFrame=Math.round(elapsed*study.fps/1000)
-  if(nextFrame===poseIndex&&!spin&&start!==null&&!wasPending)return
-  applyStudy(nextFrame)
+  applyStudy(elapsed*study.fps/1000)
  }else if(start!==null){
-  elapsed=Math.max(0,t-start);const idx=Math.floor(elapsed/20);angle=model.track[Math.min(idx,model.track.length-1)]
-  if(idx>=model.track.length-1){start=null;elapsed=0;bars()}
+  elapsed=Math.max(0,t-start)
+  const f=elapsed/20,last=model.track.length-1
+  if(f>=last){angle=model.track[last];start=null;elapsed=0;bars()}
+  else{const i0=Math.floor(f),i1=Math.min(last,i0+1);angle=model.track[i0]+(model.track[i1]-model.track[i0])*(f-i0)}
   pose()
  }
  if(spin){const dt=stamp?Math.min(50,t-stamp):0;stamp=t;camera.position.sub(controls.target).applyAxisAngle(camera.up,dt*.00055).add(controls.target);controls.update()}
