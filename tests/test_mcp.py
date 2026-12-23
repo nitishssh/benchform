@@ -28,6 +28,16 @@ MCP_SCRIPT = (
 )
 ESP32_PROJECT = ROOT / "outputs" / "ESP32-Enclosure"
 
+TIGHT_MODEL = """
+import cadquery as cq
+title, steps = "Tight", ["Print."]
+params = {"gap": ("Gap", 0.05, 0.01, 1, 0.01)}
+def build(p):
+    a = cq.Workplane("XY").box(10, 10, 10)
+    b = a.translate((10 + p["gap"], 0, 0))
+    return [("a", "A", a.val(), "#aabbcc", "print"), ("b", "B", b.val(), "#aabbcc", "print")]
+"""
+
 
 def _first_text(result) -> str:
     for block in result.content:
@@ -98,6 +108,16 @@ async def run_tests() -> None:
                 assert bad_data["passed"] is False, "Expected keep-out violation to fail GeoSpec"
                 assert bad_data["summary"]["keepOutViolations"] > 0
                 print("GEOSPEC VIOLATION DETECTION OK:", bad_data["keepOutChecks"][0]["violations"])
+
+                # 4b. A gap below the limit fails through MCP, with the reason in the summary
+                tight_dir = Path(td) / "tight"
+                tight_dir.mkdir()
+                (tight_dir / "model.py").write_text(TIGHT_MODEL, encoding="utf8")
+                tight_res = await session.call_tool("build_cad", {"project": str(tight_dir)})
+                tight_data = json.loads(_first_text(tight_res))
+                assert tight_data["passed"] is False, tight_data
+                assert tight_data["geospec"]["summary"]["clearanceViolations"] == 1
+                print("TIGHT GAP FAILS OK")
 
                 # 5. slice_plate with custom printer profile + 3MF export
                 out_3mf = Path(td) / "esp32-mini.3mf"

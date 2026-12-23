@@ -16,6 +16,7 @@ npm install        # install three and esbuild locally
 npm run build      # rebuild outputs/.../assets/studio.js from source.js
 npm run watch      # watch source.js and rebuild automatically
 npm run test       # run backend, STEP/3MF/STL export, caching, and live-reload tests
+npm run test:geospec # run GeoSpec pass/fail tests (gaps, walls, keep-outs, kernel errors)
 npm run test:ui    # run headless Playwright UI end-to-end tests
 npm run check      # rebuild bundle + run backend/export test suite
 ```

@@ -9,9 +9,10 @@
     "watch": "node scripts/build.mjs --watch",
     "pack": "uv run --python 3.12 scripts/package_plugin.py",
     "test": "uv run --python 3.12 tests/test_studio.py",
+    "test:geospec": "uv run --python 3.12 tests/test_geospec.py",
     "test:mcp": "uv run --python 3.12 tests/test_mcp.py",
     "test:ui": "uv run --python 3.12 tests/test_ui.py",
-    "check": "npm run build && npm run pack && npm run test && npm run test:mcp"
+    "check": "npm run build && npm run pack && npm run test && npm run test:geospec && npm run test:mcp"
   },
   "devDependencies": {
     "esbuild": "0.25.10",

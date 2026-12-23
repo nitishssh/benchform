@@ -135,7 +135,7 @@ def check_geospec(
     params: dict[str, float] | None = None,
     printer: str | None = None,
 ) -> str:
-    """Run deterministic B-Rep interference, pairwise clearance, PCB keep-out, overhang, and bounds checks."""
+    """Run deterministic B-Rep interference, pairwise clearance, wall thickness, PCB keep-out, overhang, and bounds checks."""
     session, result = _eval_project(project, params=params)
     scene, shapes, meshes = result
     printer_id = printer or (session.rig.get("print") or {}).get("printer") or "bambu_a1"
@@ -157,10 +157,11 @@ def slice_plate(
 ) -> str:
     """Auto-arrange printable parts on a build plate, run OrcaSlicer CLI if installed, and return print telemetry."""
     session, result = _eval_project(project)
-    scene, _shapes, meshes = result
+    scene, shapes, meshes = result
     out_3mf = Path(output_3mf) if output_3mf else None
     report = gs.slice_plate_analysis(
         scene,
+        shapes,
         meshes,
         studio.pack_plate,
         rig=session.rig,
@@ -286,7 +287,9 @@ def capture_views(
         "project": str(session.root),
         "title": session.result[0]["title"],
         "views": saved,
+        "geospecPassed": geospec_report["passed"],
         "geospecSummary": geospec_report["summary"],
+        "geospecErrors": geospec_report["errors"],
         "boundsMm": geospec_report["boundsMm"],
         "interferences": geospec_report["interferences"],
         "keepOutChecks": geospec_report["keepOutChecks"],

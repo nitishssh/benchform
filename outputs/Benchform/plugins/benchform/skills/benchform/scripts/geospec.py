@@ -14,8 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import cadquery as cq
+import numpy as np
 import trimesh as tm
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+MESH_TOLERANCE_MM = 0.04  # linear deflection used by studio.evaluate
+LIMIT_EPS_MM = 1e-3  # a dimension exactly at its limit passes
+CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
+WALL_SAMPLES = 6000
+WALL_OPPOSED_COS = 0.9
 
 PRINTER_PROFILES: dict[str, dict[str, Any]] = {
     "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1 / P1S / X1C", "bed": [256, 256, 256]},
@@ -125,14 +135,122 @@ def _aabb_gap(b1: Any, b2: Any) -> float:
     return max(gaps)
 
 
+def _common_volume(a: Any, b: Any) -> float:
+    """Return the exact shared volume of two shapes, raising if the kernel cannot compute it."""
+    op = BRepAlgoAPI_Common(a.wrapped, b.wrapped)
+    if not op.IsDone():
+        raise RuntimeError("OCCT could not intersect the shapes")
+    return float(cq.Shape.cast(op.Shape()).Volume())
+
+
+def _exact_distance(a: Any, b: Any) -> float:
+    """Return the exact minimum distance between two shapes, raising if the kernel cannot compute it."""
+    ext = BRepExtrema_DistShapeShape(a.wrapped, b.wrapped)
+    if not ext.IsDone():
+        raise RuntimeError("OCCT could not measure the distance between the shapes")
+    return float(ext.Value())
+
+
+def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, Any, Any]]:
+    """Cast inward rays from the mesh surface; return (thickness, point, direction) for opposed walls within reach.
+
+    Every triangle is sampled at its centroid and large triangles get extra evenly spread points.
+    Only exits facing roughly away from the entry count, so sharp corners and chamfers are not walls.
+    """
+    tris = np.asarray(mesh.triangles)
+    normals = np.asarray(mesh.face_normals)
+    areas = np.asarray(mesh.area_faces)
+    extra = np.floor(areas / (areas.sum() / WALL_SAMPLES)).astype(int)
+    owner = np.concatenate([np.arange(len(tris)), np.repeat(np.arange(len(tris)), extra)])
+    k = np.arange(1, int(extra.sum()) + 1)
+    u, v = (k * 0.7548776662466927) % 1.0, (k * 0.5698402909980532) % 1.0
+    flip = u + v > 1.0
+    u, v = np.where(flip, 1.0 - u, u), np.where(flip, 1.0 - v, v)
+    u = np.concatenate([np.full(len(tris), 1 / 3), u])
+    v = np.concatenate([np.full(len(tris), 1 / 3), v])
+
+    v0, e1, e2 = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    points = v0[owner] + u[:, None] * e1[owner] + v[:, None] * e2[owner]
+    dirs = -normals[owner]
+    ends = points + dirs * reach
+    seg_lo, seg_hi = np.minimum(points, ends) - 1e-6, np.maximum(points, ends) + 1e-6
+    tri_lo, tri_hi = tris.min(axis=1), tris.max(axis=1)
+
+    found: list[tuple[float, Any, Any]] = []
+    for start in range(0, len(points), 512):
+        stop = start + 512
+        near = np.ones((len(points[start:stop]), len(tris)), dtype=bool)
+        for ax in range(3):
+            near &= seg_lo[start:stop, ax, None] <= tri_hi[None, :, ax]
+            near &= seg_hi[start:stop, ax, None] >= tri_lo[None, :, ax]
+        ray, tri = np.nonzero(near)
+        ray += start
+        facing = np.einsum("ij,ij->i", dirs[ray], normals[tri])
+        keep = facing > 1e-6  # the ray can only leave the solid through an outward-facing triangle
+        ray, tri, facing = ray[keep], tri[keep], facing[keep]
+        # Moller-Trumbore intersection on the surviving ray/triangle pairs
+        d = dirs[ray]
+        h = np.cross(d, e2[tri])
+        det = np.einsum("ij,ij->i", e1[tri], h)
+        ok = np.abs(det) > 1e-14
+        ray, tri, facing, d, h, det = ray[ok], tri[ok], facing[ok], d[ok], h[ok], det[ok]
+        s = points[ray] - v0[tri]
+        q = np.cross(s, e1[tri])
+        bu = np.einsum("ij,ij->i", s, h) / det
+        bv = np.einsum("ij,ij->i", d, q) / det
+        dist = np.einsum("ij,ij->i", e2[tri], q) / det
+        hit = (bu >= -1e-9) & (bv >= -1e-9) & (bu + bv <= 1 + 1e-9) & (dist > 1e-6) & (dist <= reach)
+        ray, facing, dist = ray[hit], facing[hit], dist[hit]
+        order = np.lexsort((dist, ray))
+        _, first = np.unique(ray[order], return_index=True)
+        for idx in order[first]:
+            if facing[idx] >= WALL_OPPOSED_COS:
+                found.append((float(dist[idx]), points[ray[idx]], dirs[ray[idx]]))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def find_thin_wall(shape: Any, mesh: tm.Trimesh, min_wall_mm: float) -> tuple[float, list[float]] | None:
+    """Return (thickness, location) of the thinnest wall below min_wall_mm, or None if no sample is below it.
+
+    Candidates come from the mesh and are re-measured on the B-Rep, so tessellation error on
+    curved walls cannot fail a wall that is exactly at the limit.
+    """
+    if min_wall_mm <= 0:
+        return None
+    slack = 2.0 * MESH_TOLERANCE_MM
+    candidates = _thin_wall_candidates(mesh, min_wall_mm + slack)
+    if not candidates:
+        return None
+    caster = IntCurvesFace_ShapeIntersector()
+    caster.Load(shape.wrapped, 1e-6)
+    best: tuple[float, list[float]] | None = None
+    for approx, point, direction in candidates:
+        if best is not None and approx > best[0] + slack:
+            break
+        line = gp_Lin(gp_Pnt(*map(float, point)), gp_Dir(*map(float, direction)))
+        caster.Perform(line, -slack, min_wall_mm + 2.0 * slack)
+        hits = sorted(caster.WParameter(i) for i in range(1, caster.NbPnt() + 1)) if caster.IsDone() else []
+        entry = min(hits, key=abs, default=None)
+        leaving = [w for w in hits if entry is not None and w > entry + 1e-4]
+        if hits and not leaving:
+            continue  # the exact solid extends past the limit here; the mesh hit was a sliver
+        # If the exact ray missed entirely, keep the mesh value padded by its worst-case error.
+        thickness = leaving[0] - entry if leaving else approx + slack
+        if thickness < min_wall_mm - LIMIT_EPS_MM and (best is None or thickness < best[0]):
+            best = (thickness, [round(float(c), 3) for c in point])
+    return best
+
+
 def analyze_printability(
     part: dict[str, Any],
+    shape: Any,
     mesh: tm.Trimesh,
     overhang_angle_deg: float = 45.0,
     min_wall_mm: float = 0.8,
     max_overhang_pct: float = 35.0,
 ) -> dict[str, Any]:
-    """Compute overhang area percentage, mean wall thickness proxy, and thin-feature flags."""
+    """Compute overhang area percentage, mean thickness, and the thinnest wall below the limit."""
     normals = mesh.face_normals
     areas = mesh.area_faces
     centroids_z = mesh.triangles_center[:, 2]
@@ -149,7 +267,6 @@ def analyze_printability(
 
     vol = float(part["volume"])
     extents = [float(v) for v in mesh.extents]
-    min_dim = round(min(extents), 2)
     mean_wall = round(2.0 * vol / total_area, 2) if total_area > 0 else 0.0
 
     warnings: list[str] = []
@@ -157,8 +274,15 @@ def analyze_printability(
         warnings.append(
             f"Overhang area is {overhang_pct}% (>{max_overhang_pct}% threshold at {overhang_angle_deg:.0f} deg); supports recommended."
         )
-    if min_dim < min_wall_mm:
-        warnings.append(f"Minimum dimension {min_dim} mm is below {min_wall_mm} mm minimum wall target.")
+    thin: tuple[float, list[float]] | None = None
+    wall_error: str | None = None
+    try:
+        thin = find_thin_wall(shape, mesh, min_wall_mm)
+    except Exception as exc:
+        wall_error = f"{type(exc).__name__}: {exc}"
+        warnings.append(f"Wall thickness could not be checked ({wall_error}).")
+    if thin:
+        warnings.append(f"Wall is {thin[0]:.3f} mm near {thin[1]}, below the {min_wall_mm} mm minimum.")
 
     return {
         "id": part["id"],
@@ -167,6 +291,10 @@ def analyze_printability(
         "volumeMm3": round(vol, 2),
         "surfaceAreaMm2": round(total_area, 2),
         "meanThicknessMm": mean_wall,
+        "wallOk": thin is None and wall_error is None,
+        "thinnestWallMm": round(thin[0], 3) if thin else None,
+        "thinnestWallAt": thin[1] if thin else None,
+        "wallError": wall_error,
         "overhangAreaMm2": round(overhang_area, 2),
         "overhangPct": overhang_pct,
         "needsSupports": overhang_pct > max_overhang_pct,
@@ -181,7 +309,11 @@ def run_geospec(
     rig: dict[str, Any] | None = None,
     bed: tuple[float, float, float] | None = None,
 ) -> dict[str, Any]:
-    """Run deterministic B-Rep interference, clearance, PCB keep-out, and DFM checks."""
+    """Run deterministic B-Rep interference, clearance, PCB keep-out, and DFM checks.
+
+    ``passed`` is False when any limit is broken or any check could not be completed.
+    Touching parts are reported as "contact" and allowed; overhangs are advisory.
+    """
     rig_data = rig or DEFAULT_RIG
     gs = rig_data.get("geospec") or DEFAULT_RIG["geospec"]
     pr = rig_data.get("print") or DEFAULT_RIG["print"]
@@ -205,6 +337,11 @@ def run_geospec(
     parts = scene["parts"]
     interferences: list[dict[str, Any]] = []
     clearances: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+
+    def record_error(check: str, subjects: list[str], exc: Exception | str) -> None:
+        message = exc if isinstance(exc, str) else f"{type(exc).__name__}: {exc}"
+        errors.append({"check": check, "subjects": subjects, "message": message})
 
     if gs.get("checkInterference", True):
         for i in range(len(parts)):
@@ -220,13 +357,13 @@ def run_geospec(
                 shape_a = shapes[id_a]
                 shape_b = shapes[id_b]
                 overlap_vol = 0.0
+                failed = False
                 if gap <= 0.05:
                     try:
-                        inter = shape_a.intersect(shape_b)
-                        if inter.Solids():
-                            overlap_vol = float(inter.Volume())
-                    except Exception:
-                        overlap_vol = 0.0
+                        overlap_vol = _common_volume(shape_a, shape_b)
+                    except Exception as exc:
+                        failed = True
+                        record_error("interference", [id_a, id_b], exc)
                 if overlap_vol > 0.05:
                     interferences.append(
                         {
@@ -237,17 +374,25 @@ def run_geospec(
                         }
                     )
                 else:
+                    dist: float | None = None
                     try:
-                        ext = BRepExtrema_DistShapeShape(shape_a.wrapped, shape_b.wrapped)
-                        dist = float(ext.Value()) if ext.IsDone() else max(0.0, gap)
-                    except Exception:
-                        dist = max(0.0, gap)
-                    status = "tight" if 0.0 < dist < min_clearance else ("contact" if dist <= 1e-4 else "ok")
+                        dist = _exact_distance(shape_a, shape_b)
+                    except Exception as exc:
+                        failed = True
+                        record_error("clearance", [id_a, id_b], exc)
+                    if failed or dist is None:
+                        status = "error"
+                    elif dist <= CONTACT_MM:
+                        status = "contact"
+                    elif dist < min_clearance - LIMIT_EPS_MM:
+                        status = "tight"
+                    else:
+                        status = "ok"
                     clearances.append(
                         {
                             "partA": id_a,
                             "partB": id_b,
-                            "distanceMm": round(dist, 4),
+                            "distanceMm": None if dist is None else round(dist, 4),
                             "status": status,
                         }
                     )
@@ -257,11 +402,16 @@ def run_geospec(
     for zone in pcb.get("keepOutsMm") or []:
         z_name = str(zone.get("name", "keepout"))
         zb = zone.get("bounds")
-        if not zb or len(zb) != 2:
+        try:
+            (x0, y0, z0), (x1, y1, z1) = ((float(v) for v in corner) for corner in zb)
+            dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+            if not all(math.isfinite(d) and d > 0 for d in (dx, dy, dz)):
+                raise ValueError
+        except (TypeError, ValueError):
+            message = "bounds must be [[minX, minY, minZ], [maxX, maxY, maxZ]] with each max above its min"
+            record_error("keepOut", [z_name], message)
+            keep_out_checks.append({"zone": z_name, "boundsMm": zb, "passed": False, "violations": []})
             continue
-        x0, y0, z0 = (float(v) for v in zb[0])
-        x1, y1, z1 = (float(v) for v in zb[1])
-        dx, dy, dz = max(0.01, x1 - x0), max(0.01, y1 - y0), max(0.01, z1 - z0)
         zone_solid = (
             cq.Workplane("XY")
             .box(dx, dy, dz, centered=(False, False, False))
@@ -269,21 +419,23 @@ def run_geospec(
             .val()
         )
         violations: list[dict[str, Any]] = []
+        zone_failed = False
         for part in parts:
             if part["role"] != "print":
                 continue
             try:
-                inter = shapes[part["id"]].intersect(zone_solid)
-                vol = float(inter.Volume()) if inter.Solids() else 0.0
-            except Exception:
-                vol = 0.0
+                vol = _common_volume(shapes[part["id"]], zone_solid)
+            except Exception as exc:
+                zone_failed = True
+                record_error("keepOut", [z_name, part["id"]], exc)
+                continue
             if vol > 0.05:
                 violations.append({"part": part["id"], "overlapVolumeMm3": round(vol, 3)})
         keep_out_checks.append(
             {
                 "zone": z_name,
                 "boundsMm": [[x0, y0, z0], [x1, y1, z1]],
-                "passed": len(violations) == 0,
+                "passed": not violations and not zone_failed,
                 "violations": violations,
             }
         )
@@ -292,6 +444,7 @@ def run_geospec(
     printability = [
         analyze_printability(
             part,
+            shapes[part["id"]],
             meshes[part["id"]],
             overhang_angle_deg=overhang_angle,
             min_wall_mm=min_wall,
@@ -300,6 +453,9 @@ def run_geospec(
         for part in parts
         if part["role"] == "print"
     ]
+    for item in printability:
+        if item["wallError"]:
+            record_error("wall", [item["id"]], item["wallError"])
 
     # Overall assembly bounds
     if meshes:
@@ -314,7 +470,16 @@ def run_geospec(
 
     keep_out_violations = sum(len(z["violations"]) for z in keep_out_checks)
     overhang_warnings = sum(1 for item in printability if item["needsSupports"])
-    passed = len(interferences) == 0 and keep_out_violations == 0 and bounds_ok
+    clearance_violations = sum(1 for c in clearances if c["status"] == "tight")
+    wall_violations = sum(1 for item in printability if item["thinnestWallMm"] is not None)
+    passed = (
+        not interferences
+        and clearance_violations == 0
+        and keep_out_violations == 0
+        and wall_violations == 0
+        and bounds_ok
+        and not errors
+    )
 
     return {
         "passed": passed,
@@ -322,10 +487,16 @@ def run_geospec(
             "partCount": len(parts),
             "printableCount": len(printability),
             "interferenceCount": len(interferences),
+            "clearanceViolations": clearance_violations,
             "keepOutViolations": keep_out_violations,
+            "wallViolations": wall_violations,
+            "errorCount": len(errors),
             "overhangWarnings": overhang_warnings,
             "boundsOk": bounds_ok,
         },
+        "errors": errors,
+        "minClearanceMm": min_clearance,
+        "minWallMm": min_wall,
         "boundsMm": overall_bounds,
         "maxBoundsMm": max_bounds,
         "bedMm": list(bed_dims),
@@ -379,6 +550,7 @@ def _parse_orca_slice_info(gcode_3mf: Path) -> dict[str, Any] | None:
 
 def slice_plate_analysis(
     scene: dict[str, Any],
+    shapes: dict[str, Any],
     meshes: dict[str, tm.Trimesh],
     pack_fn: Any,
     rig: dict[str, Any] | None = None,
@@ -441,6 +613,7 @@ def slice_plate_analysis(
     part_reports = [
         analyze_printability(
             p,
+            shapes[p["id"]],
             meshes[p["id"]],
             overhang_angle_deg=overhang_angle,
             min_wall_mm=min_wall,
