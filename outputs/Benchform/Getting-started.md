@@ -1,0 +1,36 @@
+# Benchform 0.5.0
+
+In a new Codex chat, try “Use $benchform to create an editable two-piece enclosure for a 65 × 30 × 15 mm controller. Open the studio.” Codex writes a local CadQuery model. The browser studio edits dimensions, displays the assembly and exports parts. Chat remains in Codex.
+
+This folder is the registered local marketplace. Keep it in place. On another computer with Codex and uv, run these commands inside the unzipped Benchform folder.
+
+```powershell
+codex plugin marketplace add (Resolve-Path .).Path
+codex plugin add benchform@benchform-local
+uv run --python 3.12 .\plugins\benchform\skills\benchform\scripts\studio.py .\Bridge --demo
+```
+
+The last command opens the example and creates the project if missing. Use Ctrl+C in the launching console to stop the server. Python dependencies download on first use. Run only trusted model.py files, as they execute locally. The server listens on loopback. Treat its address as private.
+
+## Studio
+
+Use the four-corner button beside Share to enter full screen. Press Esc to return. The board adjusts to the available space when you resize the window, change display scaling or open a panel.
+
+- Editor opens the assembly. Drag to orbit, scroll to zoom and right-drag to pan. Choose the cube for Home, Fit and saved camera views. Click Top, Front or Right on the cube. Camera bookmarks and comments are local to the open tab.
+- Open Parts to inspect sizes, isolate a part and adjust the joint. Hover a row to hide its part. Edit by hand opens the numeric dimensions in mm. Apply dimensions creates a parameter revision. Open the version at the top right to restore a previous set. History does not snapshot Python code.
+- Use F to fit, 4 for Home, M to measure two mesh points, E to explode, X for a section, T for display options and P for Parts. Measurements in exploded view include the visual offsets. Select the percentage or drag the slider to change part separation. Section allows axis, position and direction changes. Reset returns the assembly to its initial display.
+- Try it opens a 3D workbench. Choose Room, Desk, Close-up or Top. Add --workshop to open Try it directly. A project with a local motion.bin study also offers recorded poses in the model selector. In that mode, Motion opens pose presets, motor readouts and an accessory toggle. The separate Reachy study is supplied outside this plugin. Rotate controls the camera, accessories, lamp and joint. Run sweep plays the MuJoCo trajectory. Pause and resume keep the current position. The tabletop, mat and tools scale with the model and serve as scenery only. They are excluded from exports and physics. Use Editor for measurement. The demo uses assumed properties and one ideal world-Z hinge. It does not simulate cables, contact, stress or real hardware.
+- Build it shows the parts, assembly notes and download choices. Share opens local export options. STEP includes all parts. The 3MF plate and STL archive contain printable components only. The full ZIP also includes build data. Exports use the last applied parameter revision and the assembled pose. Check the 256 mm plate, orientation and slicing settings before printing. No printer commands are sent.
+- Ask Codex and Change prepare a request with the selected part and revision for you to paste into Codex. Nothing is sent to an external service.
+
+## Verification
+
+The demo passed a browser edit from 11 to 12 mm, page reload, restore to 11 mm and rejection of an excessive clip opening. The exported STEP reopened with four solids. Both STLs were closed and their volumes differed from the corresponding CAD volumes by less than 0.05%. The 3MF reopened with two printable meshes within the bed. The simulated hinge reached both requested limits and returned to zero. These checks apply to the supplied demo only.
+
+## Developer notes
+
+The skill contains the model API and example. The browser source is assets/source.js. To rebuild studio.js in a separate directory, copy source.js there, install three@0.180.0 and esbuild@0.25.10 locally, then run npx esbuild source.js --bundle --minify --outfile=studio.js. Retain THREE-LICENSE.txt. The Python backend declares its dependencies inline. No Claude runtime is required.
+
+
+
+

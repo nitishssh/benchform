@@ -1,0 +1,21 @@
+{
+  "name": "benchform",
+  "version": "0.5.0",
+  "description": "Local parametric CAD editor with motion studies and manufacturing exports.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Benchform",
+    "shortDescription": "Design, inspect and export mechanical assemblies",
+    "longDescription": "Create editable CadQuery projects, review geometry in a local 3D studio, simulate a yaw hinge and export STEP, 3MF and STL.",
+    "developerName": "Benchform Local",
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Design an editable cable bridge with Benchform and open the studio."
+    ]
+  }
+}
+
+
+
+
+

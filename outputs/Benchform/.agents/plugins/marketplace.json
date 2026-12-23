@@ -1,0 +1,20 @@
+{
+  "name": "benchform-local",
+  "interface": {
+    "displayName": "Benchform Local"
+  },
+  "plugins": [
+    {
+      "name": "benchform",
+      "source": {
+        "source": "local",
+        "path": "./plugins/benchform"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
