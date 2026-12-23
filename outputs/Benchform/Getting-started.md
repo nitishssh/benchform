@@ -18,6 +18,9 @@ claude plugin install benchform@benchform-local
 codex plugin marketplace add "$(pwd)"
 codex plugin add benchform@benchform-local
 
+# Antigravity plugin
+agy plugin install "$(pwd)/plugins/benchform"
+
 # Or register the standalone MCP server directly in Claude Code:
 claude mcp add benchform -- uv run --python 3.12 "$(pwd)/plugins/benchform/skills/benchform/scripts/mcp_server.py"
 
@@ -36,6 +39,9 @@ claude plugin install benchform@benchform-local
 # Codex plugin
 codex plugin marketplace add (Resolve-Path .).Path
 codex plugin add benchform@benchform-local
+
+# Antigravity plugin
+agy plugin install "$((Resolve-Path .).Path)\plugins\benchform"
 
 # Or register the standalone MCP server directly in Claude Code:
 claude mcp add benchform -- uv run --python 3.12 "$((Resolve-Path .).Path)\plugins\benchform\skills\benchform\scripts\mcp_server.py"
