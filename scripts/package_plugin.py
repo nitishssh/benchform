@@ -20,6 +20,7 @@ REQUIRED_FILES = [
     ".claude-plugin/marketplace.json",
     "Getting-started.md",
     "plugins/benchform/.codex-plugin/plugin.json",
+    "plugins/benchform/.codex-plugin/mcp.json",
     "plugins/benchform/.claude-plugin/plugin.json",
     "plugins/benchform/.mcp.json",
     "plugins/benchform/LICENSE",

@@ -139,7 +139,7 @@ PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 STRING, BOOLEAN = {"type": "string"}, {"type": "boolean"}
 INTEGER, NUMBER = {"type": "integer"}, {"type": "number"}
-PROJECT = {"project": {**STRING, "description": "Path of the project folder that contains model.py or rig.json."}}
+PROJECT = {"project": {**STRING, "description": "Absolute path of the project folder that contains model.py or rig.json."}}
 PARAMS = {
     "params": {
         "type": "object",

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "benchform": {
+      "command": "uv",
+      "args": ["run", "--python", "3.12", "./skills/benchform/scripts/mcp_server.py"],
+      "cwd": "."
+    }
+  }
+}

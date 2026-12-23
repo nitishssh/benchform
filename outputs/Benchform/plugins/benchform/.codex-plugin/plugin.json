@@ -3,6 +3,7 @@
   "version": "0.8.6",
   "description": "Local parametric CAD studio with live reload, ECAD/tscircuit PCB verification and 2D/3D board inspector, multi-joint MuJoCo dynamics with OCCT swept-pose checks, rig.json GeoSpec verification, MCP server, 3D printer slicing simulation, animated assembly, and STEP/3MF/STL exports.",
   "skills": "./skills/",
+  "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "Benchform",
     "shortDescription": "Design, verify PCBs, simulate mechanisms, and export parts",

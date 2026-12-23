@@ -332,6 +332,20 @@ def run_protocol_unit_tests() -> None:
     print("PROTOCOL OK")
 
 
+def run_plugin_config_tests() -> None:
+    """Start the server the way each agent does. Only Claude Code fills in ${CLAUDE_PLUGIN_ROOT}."""
+    plugin = SCRIPTS_DIR.parents[2]
+    codex_manifest = json.loads((plugin / ".codex-plugin" / "plugin.json").read_text(encoding="utf8"))
+    for config, root in [(plugin / ".mcp.json", str(plugin)), (plugin / codex_manifest["mcpServers"], None)]:
+        server = json.loads(config.read_text(encoding="utf8"))["mcpServers"]["benchform"]
+        args = [a.replace("${CLAUDE_PLUGIN_ROOT}", root) if root else a for a in server["args"]]
+        cwd = plugin / server["cwd"] if "cwd" in server else None
+        ping = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+        done = subprocess.run([server["command"], *args], cwd=cwd, input=ping, capture_output=True, timeout=60)
+        assert done.stdout and json.loads(done.stdout)["result"] == {}, (config, done.stderr.decode())
+    print("PLUGIN CONFIGS OK")
+
+
 def run_worker_process_tests() -> None:
     """The real worker survives print() in model.py and exits when the server that owns it is gone."""
     command = ["uv", "run", "--python", "3.12", str(SCRIPTS_DIR / "mcp_worker.py")]
@@ -355,6 +369,7 @@ if __name__ == "__main__":
     os.environ.setdefault("BENCHFORM_OFFLINE", "1")
     run_worker_unit_tests()
     run_protocol_unit_tests()
+    run_plugin_config_tests()
     run_worker_process_tests()
     run_cache_and_lazy_eval_unit_tests()
     asyncio.run(run_tests())

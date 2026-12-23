@@ -3,6 +3,7 @@
 ## 0.8.6
 
 - Connect to Claude Code and Codex right away on a first install. The CAD packages (about 1 GB) now download in the background instead of timing out the connection.
+- Load the design tools in Codex. The plugin's server path only worked in Claude Code, so Codex had the instructions but none of the tools.
 - Use the new value when a default changes in `model.py` after a dimension was edited in the studio. Checks, slices and exports kept using the older saved value, and could pass a design that no longer existed.
 - Report the dimensions each check used, and which of them come from a studio edit.
 
