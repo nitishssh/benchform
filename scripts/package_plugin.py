@@ -20,12 +20,15 @@ REQUIRED_FILES = [
     "Getting-started.md",
     "plugins/benchform/.codex-plugin/plugin.json",
     "plugins/benchform/.claude-plugin/plugin.json",
+    "plugins/benchform/.mcp.json",
     "plugins/benchform/skills/benchform/SKILL.md",
     "plugins/benchform/skills/benchform/assets/THREE-LICENSE.txt",
     "plugins/benchform/skills/benchform/assets/index.html",
     "plugins/benchform/skills/benchform/assets/model.py",
     "plugins/benchform/skills/benchform/assets/source.js",
     "plugins/benchform/skills/benchform/assets/studio.js",
+    "plugins/benchform/skills/benchform/scripts/geospec.py",
+    "plugins/benchform/skills/benchform/scripts/mcp_server.py",
     "plugins/benchform/skills/benchform/scripts/studio.py",
 ]
 

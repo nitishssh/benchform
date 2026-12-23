@@ -16,3 +16,14 @@ Optionally define `joint` as in the example. The supported live physics simulati
 When revising, inspect `model.py` and `revisions.json` first. The last parameter entry overrides defaults. The UI appends a snapshot on Apply and on restoring an older set. After editing `model.py`, use the header **Reload** button (or `POST /reload`) to re-evaluate live without restarting the server; syntax or geometry errors roll back atomically to the last valid state, and parameter schema changes automatically back up `revisions.json` to `revisions.bak.json` and reset to new defaults. Verify the bundle by reimport and report untested dimensions. Never start a printer from this workflow.
 
 For workshop requests add `--workshop` to launch **Try it**, or append `#workshop` to the local URL. Projects with a compatible `motion.bin` include a separate pose replay (smoothly interpolated at display refresh rate). Keep replay data local to its project, distinguish recorded CAD transforms from live physics, and never use them as servo commands.
+
+## MCP Verification Loop & `rig.json` (v0.7.0)
+
+Benchform bundles a local stdio MCP server (`scripts/mcp_server.py`, wired via `.mcp.json`) for autonomous closed-loop hardware design:
+- `get_rig(project)` — reads `rig.json` (PCB outline, mounting holes, keep-out zones, printer & GeoSpec rules) and resolves `model.py` or `cad/model.py`.
+- `build_cad(project, params, run_geospec, export_zip, printer)` — compiles CadQuery geometry, runs exact B-Rep GeoSpec interference/clearance/keep-out checks, and optionally exports a build ZIP.
+- `check_geospec(project, params, printer)` — runs exact OCCT `BRepExtrema` pairwise clearances, interference volumes, PCB keep-out checks, overhang %, and bounds checks (also available via `studio.py <project> --geospec` and `GET /geospec`).
+- `slice_plate(project, printer, material, layer_height_mm, infill_pct, output_3mf)` — packs the build plate, invokes an external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or Benchform's deterministic analytical slicer, and returns print time, filament weight/length, layers, and overhang warnings.
+- `capture_views(project, views, width, height)` — renders multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry to prevent visual misreads.
+
+When a project contains `rig.json`, `studio.py` injects `RIG` as a global in `model.py` (or `cad/model.py`) so enclosures can reference `RIG["pcb"]["boardOutlineMm"]`, `mountingHolesMm`, and `keepOutsMm` directly.

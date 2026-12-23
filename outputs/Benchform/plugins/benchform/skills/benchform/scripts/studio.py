@@ -15,6 +15,7 @@ import re
 import runpy
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
 import urllib.parse
@@ -29,18 +30,18 @@ import cadquery as cq
 import mujoco as mj
 import trimesh as tm
 
-ASSETS = Path(__file__).resolve().parent.parent / "assets"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import geospec as gs
+
+ASSETS = SCRIPTS_DIR.parent / "assets"
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 PART_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 MAX_POST_BYTES = 65_536
 GZIP_MIN_BYTES = 4_096
 
-PRINTER_PROFILES: dict[str, dict[str, Any]] = {
-    "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1 / P1S / X1C", "bed": [256, 256, 256]},
-    "bambu_a1_mini": {"id": "bambu_a1_mini", "name": "Bambu Lab A1 mini", "bed": [180, 180, 180]},
-    "prusa_mk4": {"id": "prusa_mk4", "name": "Prusa MK4S", "bed": [250, 210, 220]},
-    "voron_350": {"id": "voron_350", "name": "Voron 2.4 350", "bed": [350, 350, 350]},
-}
+PRINTER_PROFILES = gs.PRINTER_PROFILES
 DEFAULT_BED: tuple[float, float, float] = (256.0, 256.0, 256.0)
 
 
@@ -254,13 +255,16 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 
 def _file_signature(path: Path) -> tuple[int, int]:
     """Return a fast (mtime_ns, size) signature for change detection."""
+    if not path.exists():
+        return (0, 0)
     st = path.stat()
     return (st.st_mtime_ns, st.st_size)
 
 
-def _load_model_module(model_path: Path) -> SimpleNamespace:
-    """Execute a local model.py file and validate required module attributes."""
-    ns = SimpleNamespace(**runpy.run_path(str(model_path)))
+def _load_model_module(model_path: Path, rig: dict[str, Any] | None = None) -> SimpleNamespace:
+    """Execute a local model.py file with optional RIG context and validate required attributes."""
+    init_globals = {"RIG": rig} if rig is not None else {}
+    ns = SimpleNamespace(**runpy.run_path(str(model_path), init_globals=init_globals))
     for required in ("title", "params", "steps", "build"):
         if not hasattr(ns, required):
             raise ValueError(f"model.py is missing required attribute '{required}'.")
@@ -272,22 +276,25 @@ def _default_params(m: SimpleNamespace) -> dict[str, Any]:
 
 
 class ModelSession:
-    """Thread-safe state holder for a Benchform project, revisions, live reload, and export cache."""
+    """Thread-safe state holder for a Benchform project, rig.json, revisions, live reload, and export cache."""
 
     def __init__(self, root: Path, demo: bool = False) -> None:
         self.root = root.resolve()
-        self.model_path = self.root / "model.py"
+        self.rig_path = self.root / "rig.json"
         self.history_path = self.root / "revisions.json"
         self._lock = threading.RLock()
 
-        if demo and not self.model_path.exists():
+        if demo and not (self.root / "model.py").exists() and not (self.root / "cad" / "model.py").exists():
             self.root.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(ASSETS / "model.py", self.model_path)
+            shutil.copyfile(ASSETS / "model.py", self.root / "model.py")
+
+        self.rig = gs.load_rig(self.root)
+        self.model_path = gs.resolve_model_path(self.root, self.rig)
         if not self.model_path.is_file():
             raise FileNotFoundError(f"Model file not found: {self.model_path}")
 
-        self.module = _load_model_module(self.model_path)
-        self._model_sig = _file_signature(self.model_path)
+        self.module = _load_model_module(self.model_path, self.rig)
+        self._model_sig = (_file_signature(self.model_path), _file_signature(self.rig_path))
 
         if self.history_path.exists():
             try:
@@ -301,20 +308,25 @@ class ModelSession:
             self.versions = [_default_params(self.module)]
 
         self.result = evaluate(self.module, self.versions[-1])
-        self._bundle_cache: dict[tuple[tuple[int, int], int, tuple[float, float, float]], bytes] = {}
-        self._parts_zip_cache: dict[tuple[tuple[int, int], int, tuple[float, float, float]], bytes] = {}
+        self._bundle_cache: dict[tuple[Any, int, tuple[float, float, float]], bytes] = {}
+        self._parts_zip_cache: dict[tuple[Any, int, tuple[float, float, float]], bytes] = {}
+        self._geospec_cache: dict[tuple[Any, int], dict[str, Any]] = {}
 
     def _invalidate_cache(self) -> None:
         self._bundle_cache.clear()
         self._parts_zip_cache.clear()
+        self._geospec_cache.clear()
 
     def has_study(self) -> bool:
         motion_file = self.root / "motion.bin"
         return motion_file.is_file() and not motion_file.is_symlink()
 
+    def _current_sig(self) -> tuple[tuple[int, int], tuple[int, int]]:
+        return (_file_signature(self.model_path), _file_signature(self.rig_path))
+
     def model_changed(self) -> bool:
         try:
-            return _file_signature(self.model_path) != self._model_sig
+            return self._current_sig() != self._model_sig
         except OSError:
             return False
 
@@ -322,9 +334,10 @@ class ModelSession:
         with self._lock:
             return {
                 "revision": len(self.versions),
-                "modelMtime": self._model_sig[0],
+                "modelMtime": self._model_sig[0][0],
                 "modelChanged": self.model_changed(),
                 "hasStudy": self.has_study(),
+                "hasRig": bool(self.rig.get("_hasRigFile")),
             }
 
     def scene_payload(self, *, reloaded: bool = False, schema_reset: bool = False) -> dict[str, Any]:
@@ -333,7 +346,8 @@ class ModelSession:
                 self.result[0],
                 versions=self.versions,
                 hasStudy=self.has_study(),
-                modelMtime=self._model_sig[0],
+                hasRig=bool(self.rig.get("_hasRigFile")),
+                modelMtime=self._model_sig[0][0],
                 modelChanged=self.model_changed(),
             )
             if reloaded:
@@ -341,6 +355,17 @@ class ModelSession:
             if schema_reset:
                 payload["schemaReset"] = True
             return payload
+
+    def geospec_payload(self) -> dict[str, Any]:
+        with self._lock:
+            key = (self._model_sig, len(self.versions))
+            cached = self._geospec_cache.get(key)
+            if cached is not None:
+                return cached
+            scene, shapes, meshes = self.result
+            report = gs.run_geospec(scene, shapes, meshes, rig=self.rig)
+            self._geospec_cache[key] = report
+            return report
 
     def save_params(self, params: dict[str, Any], expected_revision: int) -> dict[str, Any]:
         with self._lock:
@@ -356,10 +381,12 @@ class ModelSession:
             return self.scene_payload()
 
     def reload_model(self) -> dict[str, Any]:
-        """Re-execute model.py atomically; rolls back cleanly if model.py has errors."""
+        """Re-execute rig.json + model.py atomically; rolls back cleanly on errors."""
         with self._lock:
-            sig = _file_signature(self.model_path)
-            new_module = _load_model_module(self.model_path)
+            new_rig = gs.load_rig(self.root)
+            new_model_path = gs.resolve_model_path(self.root, new_rig)
+            sig = (_file_signature(new_model_path), _file_signature(self.rig_path))
+            new_module = _load_model_module(new_model_path, new_rig)
             defaults = _default_params(new_module)
 
             schema_reset = False
@@ -382,6 +409,8 @@ class ModelSession:
                 shutil.copyfile(self.history_path, backup)
                 _atomic_write_json(self.history_path, next_versions)
 
+            self.rig = new_rig
+            self.model_path = new_model_path
             self.module = new_module
             self._model_sig = sig
             self.versions = next_versions
@@ -519,6 +548,8 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
                     return self._send_json(session.status_payload())
                 if route == "scene":
                     return self._send_json(session.scene_payload())
+                if route == "geospec":
+                    return self._send_json(session.geospec_payload())
                 if route == "motion.bin":
                     motion_file = session.root / "motion.bin"
                     if motion_file.is_file() and not motion_file.is_symlink():
@@ -557,11 +588,15 @@ def main() -> None:
     parser.add_argument("--workshop", action="store_true", help="Open directly in Try it workshop mode")
     parser.add_argument("--demo", action="store_true", help="Create demo model.py if missing")
     parser.add_argument("--export", type=Path, help="Write build ZIP to this new file path and exit")
+    parser.add_argument("--geospec", action="store_true", help="Print JSON GeoSpec verification report and exit")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch a browser")
     parser.add_argument("--port", type=int, default=0, help="Loopback TCP port (default: ephemeral)")
     args = parser.parse_args()
 
     session = ModelSession(args.project, demo=args.demo)
+    if args.geospec:
+        print(json.dumps(session.geospec_payload(), indent=2))
+        return
     if args.export:
         payload = session.get_bundle()
         with args.export.open("xb") as fh:

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "1.0",
+  "name": "ESP32-S3 Carrier Enclosure",
+  "cad": {
+    "entry": "cad/model.py",
+    "units": "mm",
+    "upAxis": "Z",
+    "frontAxis": "-Y"
+  },
+  "print": {
+    "printer": "bambu_a1",
+    "material": "petg",
+    "layerHeightMm": 0.2,
+    "infillPct": 20,
+    "overhangAngleDeg": 45
+  },
+  "geospec": {
+    "checkInterference": true,
+    "minClearanceMm": 0.2,
+    "minWallMm": 1.2,
+    "maxOverhangPct": 35,
+    "ignorePairs": [],
+    "maxBoundsMm": [256, 256, 256]
+  },
+  "pcb": {
+    "entry": "pcb/carrier.tsx",
+    "boardOutlineMm": [52.0, 28.0],
+    "thicknessMm": 1.6,
+    "standoffHeightMm": 4.0,
+    "mountingHolesMm": [
+      [-22.5, -10.5],
+      [22.5, -10.5],
+      [-22.5, 10.5],
+      [22.5, 10.5]
+    ],
+    "keepOutsMm": [
+      {
+        "name": "usb_c_port",
+        "bounds": [[-5.5, -22.0, 7.6], [5.5, -13.5, 12.2]]
+      },
+      {
+        "name": "esp32_rf_module",
+        "bounds": [[-9.5, -4.0, 8.1], [9.5, 11.0, 12.5]]
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "source": "ESP32.GPIO18",
+      "target": "status_led.pwm_in",
+      "kind": "pwm"
+    }
+  ]
+}

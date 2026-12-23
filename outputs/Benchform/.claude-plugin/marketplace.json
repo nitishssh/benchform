@@ -7,13 +7,13 @@
     "description": "Local parametric 3D CAD studio with live reload, 3D printer bed simulation, animated assembly, motion studies, and STEP/3MF/STL exports."
   },
   "description": "Local parametric 3D CAD studio with live reload, 3D printer bed simulation, animated assembly, motion studies, and STEP/3MF/STL exports.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "plugins": [
     {
       "name": "benchform",
       "source": "./plugins/benchform",
-      "description": "Local parametric CAD editor with live reload, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
-      "version": "0.6.0",
+      "description": "Local parametric CAD editor with live reload, rig.json GeoSpec verification, MCP server, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
+      "version": "0.7.0",
       "author": {
         "name": "Benchform Local"
       },

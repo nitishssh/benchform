@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "benchform": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--python",
+        "3.12",
+        "${CLAUDE_PLUGIN_ROOT}/skills/benchform/scripts/mcp_server.py"
+      ]
+    }
+  }
+}

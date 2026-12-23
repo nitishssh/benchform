@@ -1,7 +1,7 @@
 {
   "name": "benchform",
-  "version": "0.6.0",
-  "description": "Local parametric CAD editor with live reload, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
+  "version": "0.7.0",
+  "description": "Local parametric CAD editor with live reload, rig.json GeoSpec verification, MCP server, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
   "skills": "./skills/",
   "interface": {
     "displayName": "Benchform",

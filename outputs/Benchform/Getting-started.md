@@ -1,4 +1,4 @@
-# Benchform 0.6.0
+# Benchform 0.7.0
 
 In a new Codex chat, try “Use $benchform to create an editable two-piece enclosure for a 65 × 30 × 15 mm controller. Open the studio.” Codex writes a local CadQuery model. The browser studio edits dimensions, displays the assembly and exports parts. Chat remains in Codex.
 
@@ -36,7 +36,7 @@ The demo passed a browser edit from 11 to 12 mm, page reload, restore to 11 mm a
 
 ## Developer notes
 
-The skill contains the model API and example. The browser source is `assets/source.js`. From the Benchform workspace root, run `npm run build` (or `npm run watch`) to rebuild `assets/studio.js`, `npm run pack` to rebuild `outputs/Benchform-plugin.zip`, `npm run test` to run backend and export verification, and `npm run test:ui` for Playwright UI checks. Retain `THREE-LICENSE.txt`. The Python backend declares its dependencies inline and supports `--port` in addition to `--demo`, `--workshop`, `--export`, and `--no-browser`. No Claude runtime is required.
+The skill contains the model API, `rig.json` manifest format, and MCP verification loop (`build_cad`, `check_geospec`, `slice_plate`, `capture_views`, `get_rig` via `scripts/mcp_server.py`). The browser source is `assets/source.js`. From the Benchform workspace root, run `npm run build` (or `npm run watch`) to rebuild `assets/studio.js`, `npm run pack` to rebuild `outputs/Benchform-plugin.zip`, `npm run test` for backend/export tests, `npm run test:mcp` for live stdio MCP tests, and `npm run test:ui` for Playwright UI checks. Retain `THREE-LICENSE.txt`. The Python backend declares its dependencies inline and supports `--geospec` and `--port` in addition to `--demo`, `--workshop`, `--export`, and `--no-browser`. No Claude runtime is required.
 
 
 
