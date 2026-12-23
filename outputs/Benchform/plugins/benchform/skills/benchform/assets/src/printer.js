@@ -292,7 +292,7 @@ function moveNozzle(x, y, z) {
 
 // Generic gantry printer: the head carries X and Y above a fixed bed
 function buildFrame([bx, by, bz], addBox) {
-  const cage = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(bx, by, bz)), new T.LineBasicMaterial({ color: 0xffac69, transparent: true, opacity: 0.22 }))
+  const cage = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(bx, by, bz)), new T.LineBasicMaterial({ color: 0xf54e00, transparent: true, opacity: 0.22 }))
   cage.position.set(bx / 2, by / 2, bz / 2); S.printerGroup.add(cage)
   const colH = bz + 34
   for (const sideX of [-16, bx + 16]) {
@@ -311,7 +311,7 @@ function buildFrame([bx, by, bz], addBox) {
   addBox(bx + 20, 4, 4, bx / 2, -6, 34, 0xc2ccd4, 0.8, 0.25, S.gantryObj)
   S.headObj = new T.Group(); S.gantryObj.add(S.headObj)
   addBox(24, 22, 28, 0, 0, 28, 0x2b323b, 0.25, 0.48, S.headObj)
-  addBox(26, 6, 5, 0, -10, 34, 0xf29960, 0.1, 0.3, S.headObj)
+  addBox(26, 6, 5, 0, -10, 34, 0xf54e00, 0.1, 0.3, S.headObj)
   addBox(14, 14, 8, 0, 0, 12, 0x9ea8b0, 0.75, 0.3, S.headObj)
 }
 
@@ -504,9 +504,9 @@ export function updateAssemblyGuides(asmState) {
     if (S.asmT < 0.86) {
       const fade = Math.max(0, 1 - S.asmT / 0.86)
       const from = c.clone().add(st.off), to = c.clone(), dir = to.clone().sub(from).normalize()
-      S.asmGuideGroup.add(new T.Line(new T.BufferGeometry().setFromPoints([from, to]), new T.LineBasicMaterial({ color: 0xf29960, transparent: true, opacity: 0.65 * fade })))
+      S.asmGuideGroup.add(new T.Line(new T.BufferGeometry().setFromPoints([from, to]), new T.LineBasicMaterial({ color: 0xf54e00, transparent: true, opacity: 0.65 * fade })))
       const arrowPos = from.clone().lerp(to, 0.25 + pulse * 0.65)
-      const tip = new T.Mesh(new T.ConeGeometry(Math.max(1.5, S.span * 0.018), Math.max(4, S.span * 0.046), 12), new T.MeshBasicMaterial({ color: 0xffb579, transparent: true, opacity: 0.9 * fade }))
+      const tip = new T.Mesh(new T.ConeGeometry(Math.max(1.5, S.span * 0.018), Math.max(4, S.span * 0.046), 12), new T.MeshBasicMaterial({ color: 0xf54e00, transparent: true, opacity: 0.9 * fade }))
       tip.position.copy(arrowPos); tip.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir)
       S.asmGuideGroup.add(tip)
     }
@@ -525,7 +525,7 @@ export function setBuildView(view, openSide) {
   S.buildView = view
   if (openSide) S.tool = openSide
   S.printPlaying = false; S.asmPlaying = false
-  S.stage.style.background = S.mode === 2 && S.buildView === 'bed' ? 'radial-gradient(ellipse at 48% 54%,#38291f,#110f0d)' : ''
+  S.stage.style.background = S.mode === 2 && S.buildView === 'bed' ? 'radial-gradient(ellipse at 48% 54%,#26241e,#14120b)' : ''
   if (view === 'bed') { computeBedLayout(S.sliceReport); ensurePrinterScene(); if (S.printProgress === 0) S.printProgress = 1; fetchSlice(false) }
   if (view === 'assembly') { if (!S.asmSteps.length) buildAssemblySteps(); S.asmT = 0; S.asmLastT = 0 }
   S.hidden.clear(); S.selected = ''; actions.reset?.(); actions.fit?.(); actions.refresh?.(); actions.bars?.(); actions.panel?.()

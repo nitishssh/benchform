@@ -86,7 +86,7 @@ function makeGrid() {
   if (S.grid) { S.scene.remove(S.grid); S.grid.dispose() }
   const step = S.spacing > 0 ? S.spacing : gridStep()
   const n = Math.min(240, Math.max(24, Math.ceil((S.span * 2.5) / step) * 2))
-  S.grid = new T.GridHelper(step * n, n, 0xa65a2e, 0x322b25)
+  S.grid = new T.GridHelper(step * n, n, 0xf54e00, 0x3b3a33)
   if (S.up === 2) S.grid.rotation.x = Math.PI / 2
   S.grid.position.copy(S.center); S.grid.position.setComponent(S.up, S.bounds.min.getComponent(S.up) - S.span * 0.002)
   S.grid.material.transparent = true; S.grid.material.opacity = 0.62; S.grid.material.depthWrite = false
@@ -396,7 +396,7 @@ function switchMode(i) {
     if (S.buildView === 'bed') { ensurePrinterScene(); fetchSlice(false) }
   }
   S.tool = i === 2 ? 'steps' : ''
-  S.stage.style.background = i === 1 ? 'radial-gradient(ellipse at 42% 58%,#29282580,#0b0b0bbe),repeating-linear-gradient(18deg,#1b1a19 0px,#201f1d 2px,#1c1c1b 5px)' : i === 2 && S.buildView === 'bed' ? 'radial-gradient(ellipse at 48% 54%,#38291f,#110f0d)' : ''
+  S.stage.style.background = i === 1 ? 'radial-gradient(ellipse at 42% 58%,#2b292380,#14120bbe),repeating-linear-gradient(18deg,#1b1913 0px,#201e18 2px,#1d1b15 5px)' : i === 2 && S.buildView === 'bed' ? 'radial-gradient(ellipse at 48% 54%,#26241e,#14120b)' : ''
   $('#rotateHint').hidden = true
   if (i === 1 && S.model.hasStudy && !S.study) chooseRig(true)
   else if (i === 1 && isLive()) enterLive()
@@ -479,7 +479,7 @@ function thumb(ids, alpha = false) {
 }
 
 function cube() {
-  return '<svg viewBox="0 0 106 106"><path d="M10 10 17 81 90 102 M17 81 101 15" fill="none" stroke="#bf875b"/><path data-face="1" d="M17 26 55 11 99 23 61 41Z" fill="#ffdbb5"/><path data-face="2" d="M17 26 61 41 61 89 17 71Z" fill="#ffa565"/><path data-face="3" d="M61 41 99 23 98 66 61 89Z" fill="#e88342"/><g font-size="10" fill="#444"><text x="48" y="28">Top</text><text x="25" y="58">Front</text><text x="68" y="59">Right</text></g><circle cx="10" cy="10" r="7" fill="#497db9"/><circle cx="98" cy="12" r="7" fill="#4c914c"/><circle cx="87" cy="98" r="7" fill="#c85d44"/><g fill="white" font-size="10"><text x="7" y="14">Z</text><text x="95" y="15">Y</text><text x="84" y="101">X</text></g></svg>'
+  return '<svg viewBox="0 0 106 106"><path d="M10 10 17 81 90 102 M17 81 101 15" fill="none" stroke="#8a8982"/><path data-face="1" d="M17 26 55 11 99 23 61 41Z" fill="#edecec"/><path data-face="2" d="M17 26 61 41 61 89 17 71Z" fill="#d7d6d5"/><path data-face="3" d="M61 41 99 23 98 66 61 89Z" fill="#aeada8"/><g font-size="10" fill="#444"><text x="48" y="28">Top</text><text x="25" y="58">Front</text><text x="68" y="59">Right</text></g><circle cx="10" cy="10" r="7" fill="#497db9"/><circle cx="98" cy="12" r="7" fill="#4c914c"/><circle cx="87" cy="98" r="7" fill="#c85d44"/><g fill="white" font-size="10"><text x="7" y="14">Z</text><text x="95" y="15">Y</text><text x="84" y="101">X</text></g></svg>'
 }
 function wireCube() { bind('[data-face]', 'face', i => fit(+i)) }
 function pinCube() {
@@ -660,10 +660,10 @@ function init() {
     select(h.object.name)
     if (!S.measure) return
     if (S.points.length === 2) reset()
-    S.points.push(h.point); const dot = new T.Mesh(new T.SphereGeometry(S.span * 0.009), new T.MeshBasicMaterial({ color: 0xf29960, depthTest: false })); dot.position.copy(h.point); dot.renderOrder = 5; S.marks.add(dot)
+    S.points.push(h.point); const dot = new T.Mesh(new T.SphereGeometry(S.span * 0.009), new T.MeshBasicMaterial({ color: 0xf54e00, depthTest: false })); dot.position.copy(h.point); dot.renderOrder = 5; S.marks.add(dot)
     S.badge.textContent = 'Pick the second point'
     if (S.points.length === 2) {
-      const ln = new T.Line(new T.BufferGeometry().setFromPoints(S.points), new T.LineBasicMaterial({ color: 0xf29960, depthTest: false })); ln.renderOrder = 4; S.marks.add(ln)
+      const ln = new T.Line(new T.BufferGeometry().setFromPoints(S.points), new T.LineBasicMaterial({ color: 0xf54e00, depthTest: false })); ln.renderOrder = 4; S.marks.add(ln)
       S.badge.textContent = 'Mesh distance ≈ ' + fmt(S.points[0].distanceTo(S.points[1])) + ' ' + units() + (S.explosion ? ' · exploded' : '')
     }
   }

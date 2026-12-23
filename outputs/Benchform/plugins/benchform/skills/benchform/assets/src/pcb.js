@@ -40,8 +40,8 @@ export function buildMechanicalPcbSvg(pcb) {
     const y0 = -cy - ch / 2
     return (
       `<g>` +
-      `<rect x="${x0}" y="${y0}" width="${cw}" height="${ch}" rx="0.4" fill="#53351e" stroke="#ffab6b" stroke-width="0.35"/>` +
-      `<text x="${cx}" y="${-cy + 0.7}" fill="#fff3e7" font-size="${Math.min(2.3, Math.max(1.2, cw * 0.35))}" text-anchor="middle" font-family="Geist,sans-serif">${esc(c.name)}</text>` +
+      `<rect x="${x0}" y="${y0}" width="${cw}" height="${ch}" rx="0.4" fill="#2b2923" stroke="#f54e00" stroke-width="0.35"/>` +
+      `<text x="${cx}" y="${-cy + 0.7}" fill="#edecec" font-size="${Math.min(2.3, Math.max(1.2, cw * 0.35))}" text-anchor="middle" font-family="CursorGothic,Geist,sans-serif">${esc(c.name)}</text>` +
       `<title>${esc(c.name)} · ${cw}×${ch}×${c.sizeMm?.[2] ?? 1.5} mm (${esc(c.layer || 'top')})</title>` +
       `</g>`
     )

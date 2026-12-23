@@ -42,6 +42,18 @@ def build(p):
 """
 
 
+def stop_server(proc: subprocess.Popen) -> None:
+    """Stop uv and the studio it launched; on Windows, terminating uv alone leaves the studio running."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         project_dir = Path(td) / "ui_demo"
@@ -82,14 +94,14 @@ def main() -> None:
                 page.wait_for_selector("#parts")
                 assert "Twin cable bridge" in page.title()
                 assert page.evaluate("""() => [...document.fonts].some(f => f.family === 'Geist' && f.status === 'loaded')""")
-                def check_theme(selector):
+                def check_theme(selector, color="rgb(43, 41, 35)"):
                     # Wait for the active button's background transition to finish.
-                    page.wait_for_function("""selector => {
+                    page.wait_for_function("""([selector, color]) => {
                         const el = document.querySelector(selector)
                         if (!el) return false
                         const css = getComputedStyle(el)
-                        return css.fontFamily.includes('Geist') && css.backgroundColor === 'rgb(242, 153, 96)' && css.backgroundImage.includes('linear-gradient')
-                    }""", arg=selector, timeout=5000)
+                        return css.fontFamily.includes('CursorGothic') && css.fontFamily.includes('Geist') && css.backgroundColor === color && css.backgroundImage === 'none'
+                    }""", arg=[selector, color], timeout=5000)
                 check_theme("nav .on")
                 # 0-PCB models must hide the PCB inspector button
                 assert page.locator("#pcb").count() == 0
@@ -132,7 +144,7 @@ def main() -> None:
                 page.wait_for_selector("#package")
                 page.wait_for_selector("#bview-bed.on")
                 check_theme("#bview-bed")
-                check_theme("#printPlay")
+                check_theme("#printPlay", "rgb(237, 236, 236)")
                 page.wait_for_selector("#printerSel")
                 page.wait_for_selector("#printScrub")
 
@@ -183,7 +195,7 @@ def main() -> None:
                 page.locator("#bview-assembly").click()
                 page.wait_for_selector("#asmMeta")
                 check_theme("#bview-assembly")
-                check_theme("#asmPlay")
+                check_theme("#asmPlay", "rgb(237, 236, 236)")
                 assert "Step 1" in page.locator("#asmMeta").inner_text()
                 page.locator("#asmNext").click()
                 page.wait_for_timeout(300)
@@ -245,11 +257,7 @@ def main() -> None:
                 assert not errors, f"Browser console/page errors: {errors}"
                 print("UI PASS (demo + checks)")
         finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            stop_server(proc)
 
     # 2. v0.8.0 PCB inspector + 2D/3D modal + persistent Checks overlay on ESP32-Enclosure
     with tempfile.TemporaryDirectory() as td:
@@ -333,11 +341,7 @@ def main() -> None:
                 assert not errors2, f"ESP32 UI console/page errors: {errors2}"
                 print("UI PASS (ESP32 PCB inspector)")
         finally:
-            proc2.terminate()
-            try:
-                proc2.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc2.kill()
+            stop_server(proc2)
     print("UI ALL PASS")
 
 

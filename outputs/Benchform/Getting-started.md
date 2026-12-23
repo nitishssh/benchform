@@ -94,4 +94,4 @@ Open **Try it** or launch with `--workshop`. The camera starts at the desk. Clic
 
 The browser interpolates the local solver's 50 Hz samples. Each drive starts from rest. A free release uses estimated pointer velocity. The local server accepts a pose and revision on `POST try`, verifies the current revision, and runs a bounded simulation with separate state for each request. These visual checks do not establish load capacity or physical fit.
 
-Benchform uses [Geist Sans](https://vercel.com/font) from Vercel, bundled offline with the Latin variable webfont from @fontsource-variable/geist 5.3.1. The font is bundled under the SIL Open Font License 1.1. See assets/GEIST-LICENSE.txt.
+The studio's colors follow Cursor's dark theme. CursorGothic is proprietary and is not bundled: it is used only if you have it installed. Otherwise, Benchform uses [Geist Sans](https://vercel.com/font) from Vercel, bundled offline with the Latin variable webfont from @fontsource-variable/geist 5.3.1. The font is bundled under the SIL Open Font License 1.1. See assets/GEIST-LICENSE.txt.

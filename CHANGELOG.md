@@ -1,5 +1,10 @@
 # Benchform changelog
 
+## Unreleased
+
+- Restyle the studio with Cursor's dark palette: warm near-black surfaces, off-white controls, and an orange accent. Text uses CursorGothic when it is installed and the bundled Geist Sans otherwise.
+- Simulate the Bambu Lab A1 in Build it, and start its print settings from `rig.json`.
+
 ## 0.8.4
 
 - Use the same embedded Geist Sans typeface and soft orange highlights across the editor, Try it, Build it, and PCB inspector.
