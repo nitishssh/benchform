@@ -1,6 +1,6 @@
 # Benchform changelog
 
-## Unreleased
+## 0.8.7
 
 - Set how each part lies on the print bed with `print_rotation` in `model.py`. The studio, slicing, support checks and STL/3MF files all follow it, and the checks suggest a rotation when one needs much less support.
 - Report `passed: null` and `checksRun: false` when `build_cad` runs with its checks turned off, instead of a pass.
