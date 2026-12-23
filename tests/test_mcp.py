@@ -74,7 +74,7 @@ async def run_tests() -> None:
             for tool in tools_resp.tools:
                 if tool.name in examples:
                     documented = {key.strip() for key in examples[tool.name].split(",")}
-                    actual = set(tool.inputSchema["properties"])
+                    actual = set(tool.model_dump(by_alias=True)["inputSchema"]["properties"])
                     assert documented == actual, (tool.name, documented ^ actual)
             print("TOOLS OK:", sorted(tool_names))
 
