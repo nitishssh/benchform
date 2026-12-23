@@ -1,4 +1,4 @@
-# Benchform 0.8.4
+# Benchform 0.8.5
 
 In Claude Code or Codex, try: *"Use Benchform to create an editable two-piece enclosure for a 52 × 28 mm ESP32 carrier PCB, verify clearances and keep-outs, and open the studio."* Your agent writes local plain-text CAD (`model.py`), optional PCB (`pcb/carrier.tsx`), and `rig.json` files while the browser studio edits dimensions, inspects 2D/3D boards, runs GeoSpec and swept-pose checks, previews 3D print slicing, and exports STEP/3MF/STL/Gerbers.
 
