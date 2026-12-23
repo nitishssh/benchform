@@ -1,0 +1,33 @@
+{
+  "name": "benchform-local",
+  "owner": {
+    "name": "Benchform Local"
+  },
+  "metadata": {
+    "description": "Local parametric 3D CAD studio with live reload, 3D printer bed simulation, animated assembly, motion studies, and STEP/3MF/STL exports."
+  },
+  "description": "Local parametric 3D CAD studio with live reload, 3D printer bed simulation, animated assembly, motion studies, and STEP/3MF/STL exports.",
+  "version": "0.6.0",
+  "plugins": [
+    {
+      "name": "benchform",
+      "source": "./plugins/benchform",
+      "description": "Local parametric CAD editor with live reload, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
+      "version": "0.6.0",
+      "author": {
+        "name": "Benchform Local"
+      },
+      "license": "MIT",
+      "category": "productivity",
+      "tags": [
+        "cad",
+        "3d-printing",
+        "cadquery",
+        "mujoco",
+        "step",
+        "3mf",
+        "stl"
+      ]
+    }
+  ]
+}

@@ -16,8 +16,10 @@ OUT_ZIP = ROOT / "outputs" / "Benchform-plugin.zip"
 
 REQUIRED_FILES = [
     ".agents/plugins/marketplace.json",
+    ".claude-plugin/marketplace.json",
     "Getting-started.md",
     "plugins/benchform/.codex-plugin/plugin.json",
+    "plugins/benchform/.claude-plugin/plugin.json",
     "plugins/benchform/skills/benchform/SKILL.md",
     "plugins/benchform/skills/benchform/assets/THREE-LICENSE.txt",
     "plugins/benchform/skills/benchform/assets/index.html",

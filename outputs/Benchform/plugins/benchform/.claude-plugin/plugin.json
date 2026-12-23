@@ -1,0 +1,19 @@
+{
+  "name": "benchform",
+  "version": "0.6.0",
+  "description": "Local parametric CAD editor with live reload, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
+  "author": {
+    "name": "Benchform Local"
+  },
+  "license": "MIT",
+  "keywords": [
+    "cad",
+    "3d-printing",
+    "cadquery",
+    "mujoco",
+    "step",
+    "3mf",
+    "stl"
+  ],
+  "skills": "./skills/"
+}

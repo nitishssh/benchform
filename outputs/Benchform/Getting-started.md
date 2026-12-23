@@ -2,11 +2,18 @@
 
 In a new Codex chat, try “Use $benchform to create an editable two-piece enclosure for a 65 × 30 × 15 mm controller. Open the studio.” Codex writes a local CadQuery model. The browser studio edits dimensions, displays the assembly and exports parts. Chat remains in Codex.
 
-This folder is the registered local marketplace. Keep it in place. On another computer with Codex and uv, run these commands inside the unzipped Benchform folder.
+This folder is the registered local marketplace for both Claude Code and Codex. Keep it in place. On another computer with Claude Code (or Codex) and uv, run these commands inside the unzipped Benchform folder.
 
 ```powershell
+# Claude Code
+claude plugin marketplace add (Resolve-Path .).Path
+claude plugin install benchform@benchform-local
+
+# Codex
 codex plugin marketplace add (Resolve-Path .).Path
 codex plugin add benchform@benchform-local
+
+# Launch demo directly
 uv run --python 3.12 .\plugins\benchform\skills\benchform\scripts\studio.py .\Bridge --demo
 ```
 
