@@ -30,6 +30,9 @@ CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
 MAX_SWEPT_POSES = 25
+MIN_SUGGEST_OVERHANG_PCT = 5.0
+# As modelled, upside down, then each of the four sides down
+SIDES_DOWN = ([0, 0, 0], [180, 0, 0], [90, 0, 0], [-90, 0, 0], [0, 90, 0], [0, -90, 0])
 
 PRINTER_PROFILES: dict[str, dict[str, Any]] = {
     "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1", "bed": [256, 256, 256]},
@@ -122,6 +125,18 @@ def _euler_xyz_matrix(rot_deg: list[float]) -> np.ndarray:
     my = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=float)
     mz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], dtype=float)
     return mz @ my @ mx
+
+
+def print_mesh(part: dict[str, Any], mesh: tm.Trimesh) -> tm.Trimesh:
+    """Return the mesh turned the way the part prints (model.py print_rotation). The assembly mesh is not changed."""
+    rotation = part.get("printRotation")
+    if not rotation:
+        return mesh
+    turned = mesh.copy()
+    transform = np.eye(4)
+    transform[:3, :3] = _euler_xyz_matrix(rotation)
+    turned.apply_transform(transform)
+    return turned
 
 
 def _transform_keepout_bounds(bounds: Any, placement: dict[str, list[float]] | None) -> Any:
@@ -732,6 +747,38 @@ def find_thin_wall(shape: Any, mesh: tm.Trimesh, min_wall_mm: float) -> tuple[fl
     return best
 
 
+def _overhang_and_contact(
+    normals: np.ndarray, centroids: np.ndarray, vertices: np.ndarray, areas: np.ndarray, angle_deg: float
+) -> tuple[float, float]:
+    """Return the area that needs support and the area that lies flat on the bed."""
+    raised = centroids[:, 2] > float(vertices[:, 2].min()) + 0.2
+    overhang = raised & (normals[:, 2] < -math.sin(math.radians(angle_deg)))
+    contact = ~raised & (normals[:, 2] < -0.99)
+    return float(areas[overhang].sum()), float(areas[contact].sum())
+
+
+def suggest_print_rotation(part: dict[str, Any], mesh: tm.Trimesh, angle_deg: float) -> tuple[list[float], float] | None:
+    """Return (rotation, overhang %) when another side down needs at most half the support and stands as firmly."""
+    areas = mesh.area_faces
+    total = float(areas.sum()) or 1.0
+
+    def measure(rotation: list[float]) -> tuple[float, float]:
+        turn = _euler_xyz_matrix(rotation).T
+        return _overhang_and_contact(
+            mesh.face_normals @ turn, mesh.triangles_center @ turn, mesh.vertices @ turn, areas, angle_deg
+        )
+
+    overhang, contact = measure(part.get("printRotation") or [0.0, 0.0, 0.0])
+    if 100.0 * overhang / total <= MIN_SUGGEST_OVERHANG_PCT:
+        return None
+    options = [(*measure(rotation), rotation) for rotation in SIDES_DOWN]
+    options = [o for o in options if o[0] <= overhang / 2 and o[1] >= max(contact, 1.0)]
+    if not options:
+        return None
+    best = min(options, key=lambda o: (round(o[0], 2), -round(o[1], 2)))
+    return best[2], round(100.0 * best[0] / total, 2)
+
+
 def analyze_printability(
     part: dict[str, Any],
     shape: Any,
@@ -741,16 +788,12 @@ def analyze_printability(
     max_overhang_pct: float = 35.0,
 ) -> dict[str, Any]:
     """Compute overhang area percentage, mean thickness, and the thinnest wall below the limit."""
-    normals = mesh.face_normals
-    areas = mesh.area_faces
-    centroids_z = mesh.triangles_center[:, 2]
-    min_z = float(mesh.bounds[0][2])
+    printed = print_mesh(part, mesh)
+    areas = printed.area_faces
     total_area = float(areas.sum()) or 1.0
-
-    z_thresh = -math.sin(math.radians(overhang_angle_deg))
-    not_bed = centroids_z > (min_z + 0.2)
-    overhang_mask = not_bed & (normals[:, 2] < z_thresh)
-    overhang_area = float(areas[overhang_mask].sum())
+    overhang_area, _contact = _overhang_and_contact(
+        printed.face_normals, printed.triangles_center, printed.vertices, areas, overhang_angle_deg
+    )
     overhang_pct = round(100.0 * overhang_area / total_area, 2)
 
     vol = float(part["volume"])
@@ -761,6 +804,12 @@ def analyze_printability(
     if overhang_pct > max_overhang_pct:
         warnings.append(
             f"Overhang area is {overhang_pct}% (>{max_overhang_pct}% threshold at {overhang_angle_deg:.0f} deg); supports recommended."
+        )
+    suggestion = suggest_print_rotation(part, mesh, overhang_angle_deg)
+    if suggestion:
+        warnings.append(
+            f"{part['name']}: overhang drops from {overhang_pct}% to {suggestion[1]}% when printed at rotation "
+            f"{suggestion[0]}. Set print_rotation = {{{part['id']!r}: {suggestion[0]}}} in model.py."
         )
     thin: tuple[float, list[float]] | None = None
     wall_error: str | None = None
@@ -786,6 +835,9 @@ def analyze_printability(
         "overhangAreaMm2": round(overhang_area, 2),
         "overhangPct": overhang_pct,
         "needsSupports": overhang_pct > max_overhang_pct,
+        "printRotationDeg": part.get("printRotation") or [0, 0, 0],
+        "suggestedRotationDeg": suggestion[0] if suggestion else None,
+        "suggestedOverhangPct": suggestion[1] if suggestion else None,
         "warnings": warnings,
     }
 
@@ -1148,7 +1200,8 @@ def slice_plate_analysis(
         fit_error = str(exc)
 
     total_vol_cm3 = sum(float(p["volume"]) for p in printable) / 1000.0
-    max_z = max(float(meshes[p["id"]].extents[2]) for p in printable)
+    printed = {p["id"]: print_mesh(p, meshes[p["id"]]) for p in printable}
+    max_z = max(float(m.extents[2]) for m in printed.values())
     layers = max(1, math.ceil(max_z / layer_h))
     fill_frac = min(1.0, 0.34 + 0.66 * (infill / 100.0))
     mass_g = round(total_vol_cm3 * mat["density"] * fill_frac, 2)
@@ -1182,7 +1235,7 @@ def slice_plate_analysis(
         min_x = min_y = 1e9
         max_x = max_y = -1e9
         for p in printable:
-            m = meshes[p["id"]].copy()
+            m = printed[p["id"]].copy()
             m.apply_translation(offsets[p["id"]])
             min_x = min(min_x, float(m.bounds[0][0]))
             min_y = min(min_y, float(m.bounds[0][1]))

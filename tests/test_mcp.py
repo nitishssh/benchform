@@ -118,7 +118,7 @@ async def run_tests() -> None:
                     },
                 )
                 build_data = json.loads(_first_text(build_res))
-                assert build_data["passed"] is True, build_data
+                assert build_data["passed"] is True and build_data["checksRun"] is True, build_data
                 assert build_data["geospec"]["summary"]["interferenceCount"] == 0
                 assert build_data["geospec"]["summary"]["keepOutViolations"] == 0
                 # Exact BRepExtrema clearance between bottom_shell and pcb_board should be ~0.25 mm (> 0)
@@ -224,12 +224,12 @@ def run_cache_and_lazy_eval_unit_tests() -> None:
         # 1. Cold build_cad with params override must invoke studio.evaluate exactly ONCE (no eager double-eval)
         with mock.patch.object(studio, "evaluate", wraps=studio.evaluate) as spy:
             res = json.loads(mcp_worker.build_cad(str(projects[0]), params={"gap": 0.4}, run_geospec=False))
-            assert res["passed"] is True
+            assert res["passed"] is None and res["checksRun"] is False, "skipped checks are not a pass"
             assert spy.call_count == 1, f"Expected 1 evaluate() call on cold params, got {spy.call_count}"
 
         # 2. Subsequent default-params call lazily evaluates defaults cleanly
         res2 = json.loads(mcp_worker.build_cad(str(projects[0]), run_geospec=False))
-        assert res2["passed"] is True
+        assert res2["passed"] is None
 
         # 3. Loading 5 distinct projects evicts the oldest so cache never exceeds SESSION_CACHE_MAX (4)
         for pdir in projects[1:]:

@@ -55,6 +55,16 @@ export function getMaterial() {
   return list.find(m => m.id === S.printMat) || list[0]
 }
 
+// Rotation from model.py print_rotation: about X, then Y, then Z, like the exported plate
+export function printTurn(p) {
+  const [x, y, z] = (p.printRotation || [0, 0, 0]).map(T.MathUtils.degToRad)
+  return new T.Quaternion().setFromEuler(new T.Euler(x, y, z, 'ZYX'))
+}
+
+function printGeometry(p, obj) {
+  return p.printRotation ? obj.geometry.clone().applyQuaternion(printTurn(p)) : obj.geometry
+}
+
 function sliceMeshAtZ(posArr, ox, oy, oz, zCut) {
   const segs = []
   for (let i = 0; i < posArr.length; i += 9) {
@@ -138,15 +148,16 @@ export function ensureToolpaths() {
   const nSlices = Math.min(S.bedSlideY === null ? 64 : 12, Math.max(1, est.totalLayers))
   const infillStep = Math.max(2.6, 11.5 - S.infillPct * 0.085)
   const layers = []
+  const turned = S.model.parts.map((p, i) => p.role === 'print' && S.group.children[i] ? printGeometry(p, S.group.children[i]) : null)
   for (let L = 0; L < nSlices; L++) {
     const zCut = Math.min(maxZ - 0.04, (L + 0.5) * (maxZ / nSlices))
     const moves = []
     let prevX = null, prevY = null
     for (let i = 0; i < S.model.parts.length; i++) {
       const p = S.model.parts[i]; if (p.role !== 'print') continue
-      const off = S.bedLayout.offsets[p.id], obj = S.group.children[i]
-      if (!off || !obj) continue
-      const raw = sliceMeshAtZ(obj.geometry.attributes.position.array, off[0], off[1], off[2], zCut)
+      const off = S.bedLayout.offsets[p.id], geometry = turned[i]
+      if (!off || !geometry) continue
+      const raw = sliceMeshAtZ(geometry.attributes.position.array, off[0], off[1], off[2], zCut)
       if (!raw.length) continue
       const ordered = orderSegments(raw)
       const infill = buildInfill(raw, L, infillStep)
@@ -179,8 +190,9 @@ export function computeBedLayout(serverSlice = null) {
   for (let i = 0; i < S.model.parts.length; i++) {
     const p = S.model.parts[i]; if (p.role !== 'print') continue
     const obj = S.group.children[i]; if (!obj) continue
-    obj.geometry.computeBoundingBox()
-    const bb = obj.geometry.boundingBox, sz = bb.getSize(new T.Vector3())
+    const geometry = printGeometry(p, obj)
+    geometry.computeBoundingBox()
+    const bb = geometry.boundingBox, sz = bb.getSize(new T.Vector3())
     const w = sz.x, l = sz.y, h = sz.z
     if (x > margin && x + w > bx - margin) { x = margin; y += row + gap; row = 0 }
     const over = serverSlice ? !serverSlice.passed : (x + w > bx - margin || y + l > by - margin || h > bz)

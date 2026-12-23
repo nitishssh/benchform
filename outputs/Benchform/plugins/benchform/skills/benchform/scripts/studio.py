@@ -427,6 +427,28 @@ def motion(j: dict[str, Any] | None) -> list[float]:
     return track
 
 
+def _print_rotations(raw: Any, roles: dict[str, str]) -> dict[str, list[float]]:
+    """Validate model.py print_rotation: {part_id: [rx, ry, rz]} in degrees, applied about X, then Y, then Z."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("print_rotation must be a dict such as {'lid': [180, 0, 0]}.")
+    rotations: dict[str, list[float]] = {}
+    for key, angles in raw.items():
+        if roles.get(key) != "print":
+            printable = sorted(k for k, role in roles.items() if role == "print")
+            raise ValueError(f"print_rotation names {key!r}, which is not a printable part. Printable: {printable}.")
+        if (
+            not isinstance(angles, (list, tuple))
+            or len(angles) != 3
+            or any(type(a) not in (int, float) or not math.isfinite(a) for a in angles)
+        ):
+            raise ValueError(f"print_rotation[{key!r}] must be three angles in degrees [rx, ry, rz] (got {angles!r}).")
+        if any(angles):
+            rotations[key] = list(angles)
+    return rotations
+
+
 def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Validate parameters, build CadQuery shapes, tessellate meshes, and simulate multi-joint motion."""
     if not isinstance(p, dict) or p.keys() != m.params.keys():
@@ -477,6 +499,11 @@ def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dic
             )
         )
 
+    rotations = _print_rotations(getattr(m, "print_rotation", None), {part["id"]: part["role"] for part in parts})
+    for part in parts:
+        if part["id"] in rotations:
+            part["printRotation"] = rotations[part["id"]]
+
     joints, legacy_joint = _normalize_joints(
         getattr(m, "joints", None),
         getattr(m, "joint", None),
@@ -514,12 +541,12 @@ def pack_plate(
     margin: float = 5.0,
     gap: float = 6.0,
 ) -> dict[str, list[float]]:
-    """Pack printable parts onto a build plate in rows, centered on the bed."""
+    """Pack printable parts, turned the way they print, onto a build plate in rows, centered on the bed."""
     bed_x, bed_y, bed_z = bed
     x = margin
     y = margin
     row_depth = 0.0
-    placed: list[tuple[str, float, float, float, float]] = []
+    placed: list[tuple[str, float, float, Any]] = []
     max_x = margin
     max_y = margin
 
@@ -527,7 +554,7 @@ def pack_plate(
         if part["role"] != "print":
             continue
         key = part["id"]
-        mesh = meshes[key]
+        mesh = gs.print_mesh(part, meshes[key])
         w, l, h = (float(v) for v in mesh.extents)
         if x > margin and x + w > bed_x - margin:
             x = margin
@@ -537,7 +564,7 @@ def pack_plate(
             raise ValueError(
                 f"Parts exceed the {int(bed_x)} × {int(bed_y)} × {int(bed_z)} mm build plate."
             )
-        placed.append((key, x, y, w, l))
+        placed.append((key, x, y, mesh.bounds[0]))
         max_x = max(max_x, x + w)
         max_y = max(max_y, y + l)
         x += w + gap
@@ -552,8 +579,7 @@ def pack_plate(
     shift_y = max(margin, (bed_y - used_l) / 2.0) - margin
 
     offsets: dict[str, list[float]] = {}
-    for key, px, py, _w, _l in placed:
-        bmin = meshes[key].bounds[0]
+    for key, px, py, bmin in placed:
         offsets[key] = [
             round(px + shift_x - float(bmin[0]), 4),
             round(py + shift_y - float(bmin[1]), 4),
@@ -581,7 +607,7 @@ def package(
             if part["role"] != "print":
                 continue
 
-            mesh = meshes[key].copy()
+            mesh = gs.print_mesh(part, meshes[key]).copy()
             mesh.apply_translation(offsets[key])
             mesh.export(folder / f"{key}.stl")
             plate.add_geometry(mesh, node_name=key, geom_name=key)
@@ -874,6 +900,7 @@ class ModelSession:
                 hasReachy=self.has_reachy(),
                 hasRig=bool(eff_rig.get("_hasRigFile")),
                 hasPcb=_has_pcb_declared(eff_rig),
+                project=str(self.root),
                 pcbFactsPresent=bool(eff_rig.get("_pcbFactsPresent")),
                 pcbFactsStale=bool(eff_rig.get("_pcbFactsStale")),
                 pcbFactsWarning=eff_rig.get("_pcbFactsWarning"),

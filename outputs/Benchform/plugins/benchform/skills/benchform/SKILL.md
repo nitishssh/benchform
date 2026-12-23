@@ -10,7 +10,7 @@ Resolve paths relative to this `SKILL.md`. Use `uv run --python 3.12 "<skill>/sc
 Benchform exposes 6 stdio MCP tools (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked:
 1. `get_rig(project)` — inspect `rig.json`, overlaid `.benchform/pcb-facts.json`, staleness warnings, and resolved `model.py` / `cad/model.py`.
 2. `verify_pcb(project, entry, generate_gerbers, generate_glb, timeout_sec)` — compile `pcb/*.tsx` via the isolated Node/`tscircuit` worker, run ERC/DRC, and write `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`.
-3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP.
+3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP. With `run_geospec=False` nothing is checked: `passed` is `null` and `checksRun` is `false`. Never report that as a pass.
 4. `check_geospec(project, params, printer, check_swept)` — run exact OCCT `BRepExtrema` clearances, interference volumes, wall thickness, PCB keep-out checks, swept-pose collisions, overhangs, and bounds.
 5. `slice_plate(project, params, printer, material, layer_height_mm, infill_pct, output_3mf, use_orca)` — pack printable parts, run external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or analytical fallback, and return filament/time/overhang/bed-fit telemetry.
 6. `capture_views(project, views, width, height, output_dir, include_images)` — render multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry.
@@ -21,7 +21,7 @@ Typical closed-loop workflow for a PCB + enclosure or articulated mechanism:
 3. **Non-looping fallback rule:** If `verify_pcb` returns `NODE_NOT_FOUND` or `TSCIRCUIT_NOT_INSTALLED`, **do not retry in a loop**. Surface the exact `fix` command once to the user, and proceed with manual `rig.json` `pcb.boardOutlineMm`, `mountingHolesMm`, and `keepOutsMm` so CAD/GeoSpec work continues unblocked.
 4. Author `cad/model.py` (or `model.py`) consuming `RIG["pcb"]` (and optional `pcb_placement(p)` hook when board Z/origin depends on parametric wall/standoff height).
 5. Call `build_cad(project, run_geospec=True)`. Fix every overlap, tight clearance, thin wall, keep-out violation, or swept-joint clash until `passed == True`.
-6. Call `slice_plate(project, printer=...)` and adjust overhangs/bed-fit if needed.
+6. Call `slice_plate(project, printer=...)` and adjust `print_rotation` or bed-fit if needed.
 7. Call `capture_views(project, views=["iso", "front", "section", "bed"])` to visually verify the geometry alongside hard GeoSpec numbers.
 8. Export final STEP/3MF/STL bundle (`export_zip`) or launch `studio.py` for human inspection.
 
@@ -31,6 +31,7 @@ Refer to `assets/model.py` for an API example. Use CadQuery in mm, **Z up**, and
 - Define `title`, `steps`, `params` (`key: (label, default, min, max, step)`), and `build(p)` returning `(id, label, shape, "#rrggbb", role)` tuples where `role` is `"print"`, `"reference"`, or `"buy"`.
 - Optional `assembly`: list of `{"title": str, "description": str, "parts": [part_id, ...]}` for **Build it -> Assembly**.
 - Optional `pcb_placement(p)`: returns `{"originMm": [x, y, z], "rotationDeg": [rx, ry, rz]}` so `rig.json` PCB facts and keep-outs track parametric standoff/wall dimensions dynamically.
+- Optional `print_rotation`: how each printable part lies on the bed, as `{part_id: [rx, ry, rz]}` in degrees about X, then Y, then Z, e.g. `print_rotation = {"top_lid": [180, 0, 0]}`. Keep `build(p)` in assembled positions: the studio's print bed, support checks, slicing, STL and 3MF use the rotation; STEP and clearance checks do not. Results list `suggestedRotationDeg` when another side down needs much less support. Do not add a parameter for this.
 - Optional `joints`: list of articulated hinge (`"hinge"`, degrees) or linear slide (`"slide"`, mm) joints (mutually exclusive with legacy single `joint` dict). Only 3 keys are required (`id`, `parts`, `limits`); optional keys are `name`, `parent`, `type`, `pivotMm`, `axis`, `initial`, `damping`, `torque`:
 
 ```python

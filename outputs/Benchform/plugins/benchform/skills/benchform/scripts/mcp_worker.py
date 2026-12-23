@@ -176,7 +176,7 @@ def build_cad(
     geospec_report = (
         gs.run_geospec(scene, shapes, meshes, rig=eff_rig, bed=bed, check_swept=check_swept)
         if run_geospec
-        else None
+        else None  # nothing was checked, so "passed" stays null
     )
 
     exported_path = None
@@ -188,7 +188,8 @@ def build_cad(
 
     track = scene.get("track") or []
     payload = {
-        "passed": True if geospec_report is None else bool(geospec_report["passed"]),
+        "passed": None if geospec_report is None else bool(geospec_report["passed"]),
+        "checksRun": geospec_report is not None,
         "project": str(session.root),
         "modelPath": str(session.model_path),
         "title": scene["title"],

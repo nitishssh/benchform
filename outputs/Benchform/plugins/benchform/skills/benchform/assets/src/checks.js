@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { S, actions, $, bind, click, copyText, dispose, esc, exact, invalidate, partName, plural, size, toggle, volume } from './state.js'
+import { printTurn } from './printer.js'
+import { S, actions, agentRequest, $, bind, click, copyText, dispose, esc, exact, invalidate, partName, plural, size, toggle, volume } from './state.js'
 import { formatJointVal, getJoints, resetJointValues } from './joints.js'
 
 export function issueList() {
@@ -215,7 +216,7 @@ function addThinWallPin(pt, partId) {
   const pos = new T.Vector3(...pt)
   if (S.mode === 2 && S.buildView === 'bed' && S.bedLayout?.offsets?.[partId]) {
     const off = S.bedLayout.offsets[partId]
-    pos.add(new T.Vector3(off[0], off[1], off[2]))
+    pos.applyQuaternion(printTurn(S.model.parts.find(p => p.id === partId))).add(new T.Vector3(off[0], off[1], off[2]))
   } else if (S.mode === 0 && S.explodeCurrent > 0.1) {
     const mesh = S.group?.children.find(c => c.name === partId)
     if (mesh?.userData?.split) pos.addScaledVector(mesh.userData.split, S.explodeCurrent / 75)
@@ -367,6 +368,9 @@ export function checksPanel() {
     }
     const props = (r.printability || []).filter(p => p.needsSupports)
     html += '<div class="check"><div class="row"><b>Supports</b><small>' + esc(props.length ? 'Suggested for ' + props.map(p => p.name).join(', ') : 'None suggested') + '</small></div></div>'
+    for (const p of (r.printability || []).filter(p => p.suggestedRotationDeg)) {
+      html += '<p>' + esc(p.name + ' needs less support printed at ' + p.suggestedRotationDeg.join('°, ') + '°: overhang drops from ' + p.overhangPct + '% to ' + p.suggestedOverhangPct + '%. Set print_rotation in model.py.') + '</p>'
+    }
     if ((r.ignoredPairs || []).length) {
       html += '<p>Not checked, ignored in rig.json: ' + esc(r.ignoredPairs.map(p => p.map(partName).join(' and ')).join(', ')) + '.</p>'
     }
@@ -397,6 +401,6 @@ export function checksPanel() {
   click('copyChecksFix', () => {
     const items = issueList().map(x => '- ' + x.title + ' (' + x.detail() + ')').join('\n')
     const staleNote = r?.pcbFactsStale ? '\n- Refresh stale PCB via verify_pcb first.' : ''
-    copyText('Use $benchform to fix these GeoSpec findings on ' + S.model.title + ' (v' + S.model.versions.length + '):\n' + items + staleNote)
+    copyText(agentRequest('fix these GeoSpec findings') + '\n' + items + staleNote)
   })
 }

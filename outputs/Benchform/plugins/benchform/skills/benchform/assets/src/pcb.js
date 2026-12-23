@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { S, actions, $, click, copyText, dispose, esc, exact, invalidate, line, toggle } from './state.js'
+import { S, actions, agentRequest, $, click, copyText, dispose, esc, exact, invalidate, line, toggle } from './state.js'
 
 const gltfLoader = new GLTFLoader()
 
@@ -211,10 +211,7 @@ export function pcbPanel() {
   ).join('')
 
   const fixPrompt =
-    'Use $benchform to run verify_pcb on ' +
-    (S.model.title || 'this project') +
-    (pcb.entry ? ' (' + pcb.entry + ')' : '') +
-    ' and re-check GeoSpec.'
+    agentRequest('run verify_pcb' + (pcb.entry ? ' on ' + pcb.entry : '') + ' and re-check GeoSpec')
 
   S.side.innerHTML =
     '<div class="row checkhead"><h3>PCB Inspector</h3>' + pill + '</div>' +

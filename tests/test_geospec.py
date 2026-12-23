@@ -6,17 +6,21 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import cadquery as cq
+import numpy as np
+import trimesh as tm
 from OCP.TopoDS import TopoDS_Shape
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +52,47 @@ def check(*shapes: cq.Workplane, roles: tuple[str, ...] = (), pcb: dict | None =
     report = gs.run_geospec(*evaluate(*shapes, roles=roles), rig=rig)
     json.dumps(report, allow_nan=False)  # must stay serialisable for the CLI, HTTP and MCP
     return report
+
+
+class PrintRotationTests(unittest.TestCase):
+    def cap(self, rotation: list | None = None):
+        """An upside-down tray, 30 x 20 x 10 mm, that sits at an offset in the assembly."""
+        shape = box(30, 20, 10, (50, 7, 3)).cut(box(26, 16, 8, (50, 7, 2)))
+        module = SimpleNamespace(
+            title="T", params={}, steps=[], build=lambda p: [("cap", "Cap", shape.val(), "#aabbcc", "print")]
+        )
+        if rotation is not None:
+            module.print_rotation = {"cap": rotation}
+        return studio.evaluate(module, {})
+
+    def test_checks_suggest_a_rotation_that_removes_the_overhang(self) -> None:
+        before = gs.run_geospec(*self.cap())["printability"][0]
+        self.assertGreater(before["overhangPct"], 10)
+        self.assertEqual(before["suggestedRotationDeg"], [180, 0, 0])
+        after = gs.run_geospec(*self.cap(before["suggestedRotationDeg"]))["printability"][0]
+        self.assertEqual(after["overhangPct"], before["suggestedOverhangPct"])
+        self.assertLess(after["overhangPct"], 1)
+        self.assertIsNone(after["suggestedRotationDeg"])
+
+    def test_exports_and_slicing_turn_the_part_but_the_assembly_stays(self) -> None:
+        plain, turned = self.cap(), self.cap([90, 0, 90])
+        self.assertEqual(turned[0]["parts"][0]["bounds"], plain[0]["parts"][0]["bounds"])
+        with zipfile.ZipFile(io.BytesIO(studio.package(turned))) as zf:
+            stl = tm.load(io.BytesIO(zf.read("cap.stl")), file_type="stl")
+            plate = tm.load(io.BytesIO(zf.read("plate.3mf")), file_type="3mf")
+        for mesh in (stl, plate):
+            # X first, then Z: the 20 mm side stands up and the 10 mm side runs along X
+            np.testing.assert_allclose(mesh.extents, [10, 30, 20], atol=0.01)
+            self.assertAlmostEqual(float(mesh.bounds[0][2]), 0, places=3)
+        report = gs.slice_plate_analysis(*turned, studio.pack_plate, run_orca=False)
+        self.assertEqual((report["maxHeightMm"], report["footprintMm"]), (20.0, [10.0, 30.0]))
+
+    def test_bad_rotations_are_rejected(self) -> None:
+        for bad in ([180, 0], [180, 0, "0"], [float("nan"), 0, 0], 180):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "print_rotation"):
+                self.cap(bad)
+        with self.assertRaisesRegex(ValueError, "not a printable part"):
+            studio._print_rotations({"nope": [180, 0, 0]}, {"cap": "print"})
 
 
 class ClearanceTests(unittest.TestCase):

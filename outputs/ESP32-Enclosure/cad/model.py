@@ -59,6 +59,10 @@ def pcb_placement(p: dict[str, float]) -> dict[str, list[float]]:
     }
 
 
+# The lid prints with its flat outer face on the bed.
+print_rotation = {"top_lid": [180, 0, 0]}
+
+
 def build(p: dict[str, float]):
     wall = p["wall"]
     clr = p["clearance"]

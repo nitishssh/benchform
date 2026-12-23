@@ -238,6 +238,11 @@ export function tell(msg, ms = 2700) {
   if (ms) S._tellTimer = setTimeout(() => { if ($('#notice')) $('#notice').textContent = '' }, ms)
 }
 
+// Opening line of every prompt the studio copies. It must make sense to any agent, in a fresh chat.
+export function agentRequest(task) {
+  return 'Use Benchform to ' + task + '.\nProject: ' + S.model.title + ' (v' + S.model.versions.length + '), ' + S.model.project
+}
+
 export async function copyText(s) {
   try {
     await navigator.clipboard.writeText(s)

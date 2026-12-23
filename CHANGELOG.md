@@ -1,5 +1,11 @@
 # Benchform changelog
 
+## Unreleased
+
+- Set how each part lies on the print bed with `print_rotation` in `model.py`. The studio, slicing, support checks and STL/3MF files all follow it, and the checks suggest a rotation when one needs much less support.
+- Report `passed: null` and `checksRun: false` when `build_cad` runs with its checks turned off, instead of a pass.
+- Rename "Ask Codex" to "Ask your agent". Copied requests now work in any agent and name the project folder and part.
+
 ## 0.8.6
 
 - Connect to Claude Code and Codex right away on a first install. The CAD packages (about 1 GB) now download in the background instead of timing out the connection.

@@ -315,6 +315,17 @@ def main() -> None:
                 page.wait_for_selector("#pcb")
                 page.wait_for_selector("#checks.ok")
 
+                # A copied request works in any agent: it names the project folder, part and version
+                assert page.locator("#ask").inner_text().strip() == "Ask your agent"
+                page.evaluate("() => { navigator.clipboard.writeText = async t => { window.copied = t } }")
+                page.locator("#ask").click()
+                page.locator("#popup textarea").fill("Make it taller")
+                page.locator("#send").click()
+                page.wait_for_function("() => window.copied")
+                copied = page.evaluate("() => window.copied")
+                assert str(esp_dir.resolve()) in copied and "(v1)" in copied and copied.endswith("Make it taller"), copied
+                assert "codex" not in (copied + page.content()).lower().replace("claude code, codex or", ""), copied
+
                 # Open PCB inspector panel -> 2D mechanical SVG + copper SVG + Expand 2D modal + 3D toggle
                 page.locator("#pcb").click()
                 page.wait_for_selector("#pcbExpand")

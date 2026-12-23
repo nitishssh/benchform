@@ -1,12 +1,12 @@
 import { isLive, liveBar, liveKey, livePanel, stopLive, enterLive } from './reachy.js'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { S, actions, $, all, bind, btn, click, copyText, dispose, easeInOutQuart, esc, fmt, icon, invalidate, line, paths, size, tabs, tell, toggle, unitMenu, units, wireUnits } from './state.js'
+import { S, actions, agentRequest, $, all, bind, btn, click, copyText, dispose, easeInOutQuart, esc, fmt, icon, invalidate, line, paths, size, tabs, tell, toggle, unitMenu, units, wireUnits } from './state.js'
 import { anyJointMoved, applyJointPoseToMesh, getJoints, hasJoints, renderJointSlidersHtml, resetJointValues, setPoseFromMotionFrame, syncJointReadouts, wireJointSliders } from './joints.js'
 import { applyPcbClipping, clearPcb3d, ensurePcb3d, hasPcb, pcbPanel } from './pcb.js'
 import { checksPanel, issueList, loadChecks, openChecks, paintChecks, rebuildGeoSpecMarks } from './checks.js'
 import { activeRig, applyStudy, chooseRig, clearProbe, initWorkshopGroups, inspectHit, lightDesk, motionSettings, rigPanel, roomFacing, showWorkshop, workshop } from './workshop.js'
-import { applyPrintSettings, assemblyPartStates, buildAssemblySteps, buildPartsPanel, computeBedLayout, ensurePrinterScene, fetchSlice, getPrinter, initBuildGroups, jumpAsm, setBuildView, steps, toggleAsmPlay, togglePrintPlay, updateAssemblyGuides, updatePrinterSim } from './printer.js'
+import { applyPrintSettings, assemblyPartStates, buildAssemblySteps, buildPartsPanel, computeBedLayout, ensurePrinterScene, fetchSlice, getPrinter, initBuildGroups, jumpAsm, printTurn, setBuildView, steps, toggleAsmPlay, togglePrintPlay, updateAssemblyGuides, updatePrinterSim } from './printer.js'
 
 import { initTrial, resetTrial, applyTrial, tryExtras, trialBar, trialSettings, playTrial, tickTrial, restartTrial, dismissGuide, moveTrial } from './trial.js'
 
@@ -143,7 +143,7 @@ function refresh() {
       o.visible = isPrint && !S.hidden.has(o.name)
       const off = S.bedLayout?.offsets[o.name]
       if (off) o.position.set(off[0], off[1], off[2]); else o.position.set(0, 0, 0)
-      o.quaternion.identity(); o.scale.set(1, 1, 1)
+      o.quaternion.copy(printTurn(p)); o.scale.set(1, 1, 1)
       const over = S.bedLayout?.overflowIds.has(o.name)
       m.color.set(over ? '#e85a4f' : p.color)
       m.emissive.set(o.name === S.selected ? 0x733008 : over ? 0x45120c : 0)
@@ -563,10 +563,10 @@ function pop(k, pos = '') {
     bind('[data-version]', 'version', i => { closePop(); load(S.model.versions[i]) })
   }
   if (k === 'request' || k === 'comment') {
-    const target = S.model.parts.find(p => p.id === S.selected)?.name || S.model.title
-    S.popup.innerHTML = '<h3>' + (k === 'request' ? 'Ask Codex' : 'Comment') + '</h3><small>' + esc(target) + '</small><textarea aria-label="Message" placeholder="Describe a change…"></textarea><div class="row right"><button id="cancel">Cancel</button><button class="white" id="send">' + (k === 'request' ? 'Copy request' : 'Save note') + '</button></div><p>' + (k === 'request' ? 'Paste the copied request into your Codex chat.' : 'Notes stay in this tab until reload.') + '</p>'
+    const part = S.model.parts.find(p => p.id === S.selected), target = part?.name || S.model.title
+    S.popup.innerHTML = '<h3>' + (k === 'request' ? 'Ask your agent' : 'Comment') + '</h3><small>' + esc(target) + '</small><textarea aria-label="Message" placeholder="Describe a change…"></textarea><div class="row right"><button id="cancel">Cancel</button><button class="white" id="send">' + (k === 'request' ? 'Copy request' : 'Save note') + '</button></div><p>' + (k === 'request' ? 'Paste the copied request into Claude Code, Codex or another agent.' : 'Notes stay in this tab until reload.') + '</p>'
     const box = $('#popup textarea'); box.focus()
-    click('cancel', closePop); click('send', () => { if (!box.value.trim()) return; const text = target + ' · v' + S.model.versions.length + ' — ' + box.value.trim(); if (k === 'request') copyText('Use $benchform to update ' + text); else { S.notes.push(text); closePop(); tell('Note saved for this session') } })
+    click('cancel', closePop); click('send', () => { if (!box.value.trim()) return; const text = target + ' · v' + S.model.versions.length + ' — ' + box.value.trim(); if (k === 'request') copyText(agentRequest('update ' + target + (part ? ' (part ' + part.id + ')' : '')) + '\n' + box.value.trim()); else { S.notes.push(text); closePop(); tell('Note saved for this session') } })
   }
   if (k === 'notes') S.popup.innerHTML = '<h3>Session notes</h3>' + (S.notes.length ? S.notes.map(s => '<p>' + esc(s) + '</p>').join('') : '<p>No comments yet.</p>')
   if (k === 'new') {
