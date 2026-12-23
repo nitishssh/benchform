@@ -1,16 +1,16 @@
 {
   "name": "benchform",
-  "version": "0.7.0",
-  "description": "Local parametric CAD editor with live reload, rig.json GeoSpec verification, MCP server, 3D printer bed simulation, animated assembly, motion studies, and manufacturing exports.",
+  "version": "0.8.4",
+  "description": "Local parametric CAD studio with live reload, ECAD/tscircuit PCB verification and 2D/3D board inspector, multi-joint MuJoCo dynamics with OCCT swept-pose checks, rig.json GeoSpec verification, MCP server, 3D printer slicing simulation, animated assembly, and STEP/3MF/STL exports.",
   "skills": "./skills/",
   "interface": {
     "displayName": "Benchform",
-    "shortDescription": "Design, simulate, assemble, and export mechanical parts",
-    "longDescription": "Create editable CadQuery projects, iterate live in a local 3D studio, simulate yaw hinges and recorded motion studies, preview mesh-sliced 3D printing and step-by-step assembly, and export STEP, 3MF, and STL.",
+    "shortDescription": "Design, verify PCBs, simulate mechanisms, and export parts",
+    "longDescription": "Create editable CadQuery projects, verify tscircuit PCBs with 2D/3D board inspection, simulate multi-joint mechanisms with swept-pose interference checks, preview 3D printer bed slicing and step-by-step assembly, and export STEP, 3MF, STL, and Gerbers.",
     "developerName": "Benchform Local",
     "category": "Productivity",
     "defaultPrompt": [
-      "Design an editable cable bridge with Benchform and open the studio."
+      "Design an editable ESP32 enclosure with a verified PCB in Benchform and open the studio."
     ]
   }
 }

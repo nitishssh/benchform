@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -13,6 +15,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+ESP32_PROJECT = ROOT / "outputs" / "ESP32-Enclosure"
 STUDIO_PATH = (
     ROOT
     / "outputs"
@@ -77,6 +80,18 @@ def main() -> None:
                 page.goto(url)
                 page.wait_for_selector("#parts")
                 assert "Twin cable bridge" in page.title()
+                assert page.evaluate("""() => [...document.fonts].some(f => f.family === 'Geist' && f.status === 'loaded')""")
+                def check_theme(selector):
+                    # Wait for the active button's background transition to finish.
+                    page.wait_for_function("""selector => {
+                        const el = document.querySelector(selector)
+                        if (!el) return false
+                        const css = getComputedStyle(el)
+                        return css.fontFamily.includes('Geist') && css.backgroundColor === 'rgb(242, 153, 96)' && css.backgroundImage.includes('linear-gradient')
+                    }""", arg=selector, timeout=5000)
+                check_theme("nav .on")
+                # 0-PCB models must hide the PCB inspector button
+                assert page.locator("#pcb").count() == 0
 
                 # Exercise core panels
                 for tool_id in ("parts", "display", "section", "explode", "views", "edit"):
@@ -110,10 +125,13 @@ def main() -> None:
                 # Exercise Try it and Build it modes (3D Printer Simulation, Assembly, Parts)
                 page.locator("#test").click()
                 page.wait_for_selector("#rotate")
+                check_theme("nav .on")
 
                 page.locator("#print").click()
                 page.wait_for_selector("#package")
                 page.wait_for_selector("#bview-bed.on")
+                check_theme("#bview-bed")
+                check_theme("#printPlay")
                 page.wait_for_selector("#printerSel")
                 page.wait_for_selector("#printScrub")
 
@@ -132,6 +150,8 @@ def main() -> None:
                 # Switch to interactive Parts Assembly mode and step through
                 page.locator("#bview-assembly").click()
                 page.wait_for_selector("#asmMeta")
+                check_theme("#bview-assembly")
+                check_theme("#asmPlay")
                 assert "Step 1" in page.locator("#asmMeta").inner_text()
                 page.locator("#asmNext").click()
                 page.wait_for_timeout(300)
@@ -191,13 +211,102 @@ def main() -> None:
 
                 browser.close()
                 assert not errors, f"Browser console/page errors: {errors}"
-                print("UI PASS")
+                print("UI PASS (demo + checks)")
         finally:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+    # 2. v0.8.0 PCB inspector + 2D/3D modal + persistent Checks overlay on ESP32-Enclosure
+    with tempfile.TemporaryDirectory() as td:
+        esp_dir = Path(td) / "esp32_ui"
+        shutil.copytree(
+            ESP32_PROJECT,
+            esp_dir,
+            ignore=shutil.ignore_patterns(".benchform", "__pycache__", "revisions.json"),
+        )
+        env = {**os.environ, "BENCHFORM_OFFLINE": "1"}
+        verify_proc = subprocess.run(
+            ["uv", "run", "--python", "3.12", str(STUDIO_PATH), str(esp_dir), "--verify-pcb"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+        assert verify_proc.returncode == 0, verify_proc.stderr
+
+        proc2 = subprocess.Popen(
+            ["uv", "run", "--python", "3.12", str(STUDIO_PATH), str(esp_dir), "--no-browser"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert proc2.stdout is not None
+            url2 = proc2.stdout.readline().strip()
+            assert url2.startswith("http://127.0.0.1:"), f"Unexpected ESP32 URL: {url2!r}"
+
+            with sync_playwright() as pw:
+                launch_args = ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
+                browser = None
+                last_err: Exception | None = None
+                for kwargs in ({}, {"channel": "chrome"}, {"channel": "msedge"}):
+                    try:
+                        browser = pw.chromium.launch(args=launch_args, **kwargs)
+                        break
+                    except Exception as exc:
+                        last_err = exc
+                if browser is None:
+                    raise RuntimeError(f"Could not launch Chromium/Chrome/Edge: {last_err}") from last_err
+
+                page = browser.new_page(viewport={"width": 1280, "height": 820})
+                errors2: list[str] = []
+                page.on("pageerror", lambda e: errors2.append(str(e)))
+                page.on(
+                    "console",
+                    lambda m: errors2.append(m.text[:250]) if m.type == "error" else None,
+                )
+                page.set_default_timeout(15000)
+
+                page.goto(url2)
+                page.wait_for_selector("#pcb")
+                page.wait_for_selector("#checks.ok")
+
+                # Open PCB inspector panel -> 2D mechanical SVG + copper SVG + Expand 2D modal + 3D toggle
+                page.locator("#pcb").click()
+                page.wait_for_selector("#pcbExpand")
+                assert "52" in page.locator("#side").inner_text()
+                page.locator("#pcbExpand").click()
+                page.wait_for_selector("#popup.modal-2d")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+
+                # Toggle 3D PCB board mesh
+                if page.locator("#pcb3d").count():
+                    page.locator("#pcb3d").click()
+                    page.wait_for_timeout(350)
+
+                # Open Checks panel -> verify persistent overlay toggle exists
+                page.locator("#checks").click()
+                page.wait_for_selector("#keepOverlay")
+
+                # Mobile header still fits on 375px
+                page.set_viewport_size({"width": 375, "height": 740})
+                assert page.evaluate("document.querySelector('header').scrollWidth <= innerWidth")
+
+                browser.close()
+                assert not errors2, f"ESP32 UI console/page errors: {errors2}"
+                print("UI PASS (ESP32 PCB inspector)")
+        finally:
+            proc2.terminate()
+            try:
+                proc2.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc2.kill()
+    print("UI ALL PASS")
 
 
 if __name__ == "__main__":

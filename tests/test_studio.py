@@ -330,6 +330,154 @@ class BenchformBackendTests(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertTrue({"assembly.step", "plate.3mf", "front.stl", "rear.stl", "build.json"} <= names)
 
+    def test_slice_endpoint_validation_lru_and_nonblocking_concurrency(self) -> None:
+        prefix = "/slice-test-token/"
+        host_ref = [""]
+        handler_cls = studio.make_handler(self.session, prefix, host_ref)
+        server = studio.StudioHTTPServer(("127.0.0.1", 0), handler_cls)
+        host = f"127.0.0.1:{server.server_port}"
+        host_ref[0] = host
+        base_url = f"http://{host}{prefix}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            # 1. Input fuzzing -> HTTP 400
+            for qs in (
+                "layer_height=0",
+                "layer_height=-0.2",
+                "layer_height=nan",
+                "infill=999",
+                "infill=-5",
+                "printer=not_a_printer",
+            ):
+                st, _, raw = _request(f"{base_url}slice?{qs}")
+                self.assertEqual(st, 400, (qs, raw))
+                self.assertIn("error", json.loads(raw))
+
+            # 2. Valid analytical slice succeeds & LRU stays bounded at 16 entries
+            for idx in range(20):
+                lh = round(0.08 + idx * 0.02, 2)
+                st, _, raw = _request(f"{base_url}slice?layer_height={lh}&infill=20&orca=0")
+                self.assertEqual(st, 200, raw)
+                payload = json.loads(raw)
+                self.assertTrue(payload["passed"])
+                self.assertIn("slicerBackend", payload)
+            self.assertLessEqual(len(self.session._slice_cache), studio.SLICE_CACHE_MAX)
+
+            # 3. Slow Orca slice must NOT block /status or /scene
+            started, release = threading.Event(), threading.Event()
+            real_slice = studio.gs.slice_plate_analysis
+
+            def slow_slice(*args, **kwargs):
+                started.set()
+                release.wait(10)
+                return real_slice(*args, **kwargs)
+
+            with mock.patch.object(studio.gs, "slice_plate_analysis", side_effect=slow_slice):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    fut_slice = pool.submit(_request, f"{base_url}slice?layer_height=0.22&infill=33&orca=1")
+                    self.assertTrue(started.wait(5))
+                    t0 = time.perf_counter()
+                    st_status, _, _ = _request(base_url + "status")
+                    status_ms = (time.perf_counter() - t0) * 1000
+                    self.assertEqual(st_status, 200)
+                    self.assertLess(status_ms, 500.0, f"/status blocked during /slice: {status_ms:.1f} ms")
+                    release.set()
+                    st_sl, _, _ = fut_slice.result(timeout=10)
+                    self.assertEqual(st_sl, 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_pcb_endpoint_security_and_csp_headers(self) -> None:
+        pcb_dir = self.project_dir / ".benchform" / "pcb"
+        pcb_dir.mkdir(parents=True, exist_ok=True)
+        (pcb_dir / "pcb.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf8")
+        (pcb_dir / "secret.txt").write_text("nope", encoding="utf8")
+        # Huge sparse/byte file > 25 MB to test 413 pre-stat limit
+        big_file = pcb_dir / "huge.glb"
+        with big_file.open("wb") as fh:
+            fh.truncate(26 * 1024 * 1024)
+
+        prefix = "/pcb-sec-token/"
+        host_ref = [""]
+        handler_cls = studio.make_handler(self.session, prefix, host_ref)
+        server = studio.StudioHTTPServer(("127.0.0.1", 0), handler_cls)
+        host = f"127.0.0.1:{server.server_port}"
+        host_ref[0] = host
+        base_url = f"http://{host}{prefix}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            # Valid SVG has sandboxed CSP + nosniff
+            st, headers, body = _request(base_url + "pcb/pcb.svg")
+            self.assertEqual(st, 200)
+            self.assertIn("<svg", body.decode("utf8"))
+            self.assertIn("sandbox", headers.get("content-security-policy", ""))
+            self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+
+            # Traversal and non-whitelisted extension -> 404
+            for bad in (
+                "pcb/%2e%2e%2fmodel.py",
+                "pcb/..%5cmodel.py",
+                "pcb/secret.txt",
+                "pcb/nested/pcb.svg",
+            ):
+                st, _, _ = _request(base_url + bad)
+                self.assertEqual(st, 404, f"Expected 404 for {bad}, got {st}")
+
+            # Oversized asset -> 413
+            st, _, _ = _request(base_url + "pcb/huge.glb")
+            self.assertEqual(st, 413)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_packaging_guardrail_and_manifest_version_parity(self) -> None:
+        zip_path = ROOT / "outputs" / "Benchform-plugin.zip"
+        self.assertTrue(zip_path.is_file(), "Run npm run pack before running test_studio.py")
+        self.assertLess(zip_path.stat().st_size, 1024 * 1024)
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        self.assertTrue(any(n.endswith("/scripts/pcb_worker.mjs") for n in names))
+        self.assertTrue(any(n.endswith("/scripts/pcb_bridge.py") for n in names))
+        self.assertTrue(any(n.endswith("/assets/studio.js") for n in names))
+        self.assertTrue(any(n.endswith("/assets/src/main.js") for n in names))
+        for forbidden in ("node_modules/", "/.benchform/", ".map"):
+            self.assertFalse(any(forbidden in n for n in names), f"Forbidden entry {forbidden} in plugin zip")
+
+        # All 5 version manifests must agree
+        pkg_ver = json.loads((ROOT / "package.json").read_text(encoding="utf8"))["version"]
+        claude_ver = json.loads(
+            (ROOT / "outputs/Benchform/plugins/benchform/.claude-plugin/plugin.json").read_text(encoding="utf8")
+        )["version"]
+        codex_ver = json.loads(
+            (ROOT / "outputs/Benchform/plugins/benchform/.codex-plugin/plugin.json").read_text(encoding="utf8")
+        )["version"]
+        mkt = json.loads(
+            (ROOT / "outputs/Benchform/.claude-plugin/marketplace.json").read_text(encoding="utf8")
+        )
+        getting_started = (ROOT / "outputs/Benchform/Getting-started.md").read_text(encoding="utf8").splitlines()[0]
+        self.assertEqual(claude_ver, pkg_ver)
+        self.assertEqual(codex_ver, pkg_ver)
+        self.assertEqual(mkt["version"], pkg_ver)
+        self.assertEqual(mkt["plugins"][0]["version"], pkg_ver)
+        self.assertIn(pkg_ver, getting_started)
+
+    def test_legacy_projects_evaluate_cleanly(self) -> None:
+        for name in ("Twin-Bridge", "Penguin", "Reachy-Workshop"):
+            proj = ROOT / "outputs" / name
+            if not proj.is_dir():
+                continue
+            with self.subTest(project=name):
+                sess = studio.ModelSession(proj)
+                scene, _shapes, _meshes = sess.result
+                json.dumps(scene, allow_nan=False)
+                report = sess.geospec_payload()
+                json.dumps(report, allow_nan=False)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

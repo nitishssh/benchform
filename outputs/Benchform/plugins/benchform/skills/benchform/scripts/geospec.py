@@ -1,10 +1,13 @@
-"""Cross-domain rig.json manifest, exact B-Rep GeoSpec checks, and plate slicing telemetry."""
+"""Cross-domain rig.json manifest, ECAD pcb-facts overlay, exact B-Rep & swept-pose GeoSpec checks, and plate slicing."""
 
 from __future__ import annotations
 
 import copy
+import hashlib
+import itertools
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -18,7 +21,7 @@ import numpy as np
 import trimesh as tm
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Trsf
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 
 MESH_TOLERANCE_MM = 0.04  # linear deflection used by studio.evaluate
@@ -26,6 +29,7 @@ LIMIT_EPS_MM = 1e-3  # a dimension exactly at its limit passes
 CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
+MAX_SWEPT_POSES = 25
 
 PRINTER_PROFILES: dict[str, dict[str, Any]] = {
     "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1 / P1S / X1C", "bed": [256, 256, 256]},
@@ -56,9 +60,12 @@ DEFAULT_RIG: dict[str, Any] = {
         "layerHeightMm": 0.2,
         "infillPct": 20,
         "overhangAngleDeg": 45.0,
+        "bedMm": None,
     },
     "geospec": {
         "checkInterference": True,
+        "checkSweptJoints": True,
+        "sweptSamples": 7,
         "minClearanceMm": 0.15,
         "minWallMm": 0.8,
         "maxOverhangPct": 35.0,
@@ -67,10 +74,14 @@ DEFAULT_RIG: dict[str, Any] = {
     },
     "pcb": {
         "entry": None,
+        "placement": None,
+        "referencePartId": "pcb_board",
         "boardOutlineMm": None,
         "thicknessMm": 1.6,
         "mountingHolesMm": [],
         "keepOutsMm": [],
+        "components": [],
+        "bom": [],
     },
     "bindings": [],
 }
@@ -86,15 +97,161 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return out
 
 
-def load_rig(project_dir: Path) -> dict[str, Any]:
-    """Load rig.json from project_dir if present, merged with defaults."""
+def _normalize_placement(raw: Any) -> dict[str, list[float]] | None:
+    """Normalize pcb.placement (or legacy placementMm alias) to {originMm:[x,y,z], rotationDeg:[rx,ry,rz]}."""
+    if not isinstance(raw, dict):
+        return None
+    origin = raw.get("originMm") if "originMm" in raw else raw.get("origin")
+    rot = raw.get("rotationDeg") if "rotationDeg" in raw else raw.get("rotation")
+    if origin is None and rot is None:
+        return None
+    o_vals = [float(v) for v in (origin or [0.0, 0.0, 0.0])]
+    r_vals = [float(v) for v in (rot or [0.0, 0.0, 0.0])]
+    if len(o_vals) != 3 or len(r_vals) != 3 or not all(math.isfinite(v) for v in (*o_vals, *r_vals)):
+        raise ValueError("pcb.placement must have finite 3-element originMm and rotationDeg lists.")
+    return {"originMm": o_vals, "rotationDeg": r_vals}
+
+
+def _euler_xyz_matrix(rot_deg: list[float]) -> np.ndarray:
+    rx, ry, rz = (math.radians(a) for a in rot_deg)
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    mx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]], dtype=float)
+    my = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=float)
+    mz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], dtype=float)
+    return mz @ my @ mx
+
+
+def _transform_keepout_bounds(bounds: Any, placement: dict[str, list[float]] | None) -> Any:
+    """Transform a board-local [[x0,y0,z0],[x1,y1,z1]] box into world space via placement."""
+    if not placement:
+        return copy.deepcopy(bounds)
+    try:
+        (x0, y0, z0), (x1, y1, z1) = ((float(v) for v in corner) for corner in bounds)
+    except (TypeError, ValueError):
+        return copy.deepcopy(bounds)
+    rot = _euler_xyz_matrix(placement["rotationDeg"])
+    origin = np.asarray(placement["originMm"], dtype=float)
+    corners = np.array(list(itertools.product((x0, x1), (y0, y1), (z0, z1))), dtype=float)
+    world = corners @ rot.T + origin
+    lo = [round(float(v), 4) for v in world.min(axis=0)]
+    hi = [round(float(v), 4) for v in world.max(axis=0)]
+    return [lo, hi]
+
+
+def _sha256_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def apply_pcb_facts_overlay(
+    rig: dict[str, Any],
+    root: Path,
+    placement_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Overlay .benchform/pcb-facts.json onto a loaded rig dict without mutating rig.json on disk."""
+    out = copy.deepcopy(rig)
+    facts_path = root / ".benchform" / "pcb-facts.json"
+    out["_pcbFactsPath"] = str(facts_path)
+    out["_pcbFactsPresent"] = False
+    out["_pcbFactsStale"] = False
+    out["_pcbFactsError"] = None
+    out["_pcbFactsWarning"] = None
+    out["_pcbPlacementWarning"] = None
+
+    pcb = out.setdefault("pcb", copy.deepcopy(DEFAULT_RIG["pcb"]))
+    try:
+        placement = _normalize_placement(
+            placement_override if placement_override is not None else (pcb.get("placement") or pcb.get("placementMm"))
+        )
+    except ValueError as exc:
+        out["_pcbFactsError"] = str(exc)
+        placement = None
+    if placement is not None:
+        pcb["placement"] = placement
+
+    if not facts_path.is_file():
+        return out
+
+    try:
+        facts = json.loads(facts_path.read_text(encoding="utf8"))
+        if not isinstance(facts, dict):
+            raise ValueError("pcb-facts.json must contain a JSON object.")
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
+        out["_pcbFactsError"] = f"Invalid .benchform/pcb-facts.json: {exc}"
+        return out
+
+    out["_pcbFactsPresent"] = True
+    src_entry = facts.get("sourceEntry") or pcb.get("entry")
+    stored_sha = facts.get("sourceSha256")
+    if src_entry and stored_sha:
+        src_path = (root / str(src_entry)).resolve()
+        try:
+            src_path.relative_to(root)
+            current_sha = _sha256_file(src_path)
+        except ValueError:
+            current_sha = None
+        if current_sha is not None and current_sha != stored_sha:
+            out["_pcbFactsStale"] = True
+            out["_pcbFactsWarning"] = (
+                f"{src_entry} changed since last verify_pcb; run verify_pcb('{root}') "
+                f"or 'studio.py {root} --verify-pcb' to refresh."
+            )
+
+    for key in (
+        "boardOutlineMm",
+        "thicknessMm",
+        "mountingHolesMm",
+        "components",
+        "bom",
+        "svgFile",
+        "glbFile",
+        "gerberDir",
+        "gerberFileCount",
+        "ercErrors",
+        "drcErrors",
+        "sourceSha256",
+        "generatedAt",
+    ):
+        if key in facts and facts[key] is not None:
+            pcb[key] = copy.deepcopy(facts[key])
+
+    derived_keepouts = facts.get("keepOutsMm") or []
+    if (derived_keepouts or facts.get("components")) and placement is None:
+        out["_pcbPlacementWarning"] = (
+            "pcb-facts.json overlaid at default origin [0,0,0]; set rig.json pcb.placement.originMm "
+            "to position the PCB inside your enclosure."
+        )
+
+    # Union-merge keep-outs by name: manual rig.json keep-outs always win on name collision.
+    manual_keepouts = list(pcb.get("keepOutsMm") or [])
+    manual_names = {str(z.get("name", "")) for z in manual_keepouts if isinstance(z, dict)}
+    merged_keepouts = list(manual_keepouts)
+    for zone in derived_keepouts:
+        if not isinstance(zone, dict):
+            continue
+        z_name = str(zone.get("name", "pcb_keepout"))
+        if z_name in manual_names:
+            continue
+        z_copy = copy.deepcopy(zone)
+        if "bounds" in z_copy:
+            z_copy["bounds"] = _transform_keepout_bounds(z_copy["bounds"], placement)
+        merged_keepouts.append(z_copy)
+    pcb["keepOutsMm"] = merged_keepouts
+    return out
+
+
+def load_rig(project_dir: Path, *, placement_override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Load rig.json from project_dir if present, merged with defaults and overlaid with .benchform/pcb-facts.json."""
     root = project_dir.resolve()
     rig_path = root / "rig.json"
     if not rig_path.is_file():
         rig = copy.deepcopy(DEFAULT_RIG)
         rig["_hasRigFile"] = False
         rig["_rigPath"] = str(rig_path)
-        return rig
+        return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
     try:
         raw = json.loads(rig_path.read_text(encoding="utf8"))
     except json.JSONDecodeError as exc:
@@ -104,7 +261,7 @@ def load_rig(project_dir: Path) -> dict[str, Any]:
     rig = _deep_merge(DEFAULT_RIG, raw)
     rig["_hasRigFile"] = True
     rig["_rigPath"] = str(rig_path)
-    return rig
+    return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
 
 
 def resolve_model_path(project_dir: Path, rig: dict[str, Any] | None = None) -> Path:
@@ -126,6 +283,138 @@ def resolve_model_path(project_dir: Path, rig: dict[str, Any] | None = None) -> 
     return root / "model.py"
 
 
+def resolve_bed_dims(
+    rig: dict[str, Any] | None = None,
+    *,
+    printer: str | None = None,
+    bed: tuple[float, float, float] | None = None,
+) -> tuple[dict[str, Any], tuple[float, float, float]]:
+    """Resolve printer profile and bed dimensions, supporting custom rig.json print.bedMm overrides."""
+    rig_data = rig or DEFAULT_RIG
+    pr = rig_data.get("print") or DEFAULT_RIG["print"]
+    printer_id = printer or pr.get("printer") or "bambu_a1"
+    custom_bed = pr.get("bedMm")
+
+    if bed is not None:
+        bed_dims = tuple(float(v) for v in bed)
+        profile = PRINTER_PROFILES.get(
+            printer_id,
+            {"id": printer_id, "name": f"Custom ({int(bed_dims[0])}x{int(bed_dims[1])}x{int(bed_dims[2])})", "bed": list(bed_dims)},
+        )
+        return profile, bed_dims
+
+    if printer_id == "custom" or (printer is None and custom_bed is not None):
+        if not isinstance(custom_bed, (list, tuple)) or len(custom_bed) != 3:
+            raise ValueError("print.bedMm must be a 3-element list [width, depth, height] in mm when using custom bed.")
+        bed_dims = tuple(float(v) for v in custom_bed)
+        if not all(math.isfinite(v) and v > 0 for v in bed_dims):
+            raise ValueError(f"print.bedMm values must be positive finite numbers (got {custom_bed!r}).")
+        profile = {
+            "id": "custom",
+            "name": f"Custom ({int(bed_dims[0])}x{int(bed_dims[1])}x{int(bed_dims[2])})",
+            "bed": list(bed_dims),
+        }
+        return profile, bed_dims
+
+    if printer_id not in PRINTER_PROFILES:
+        raise ValueError(
+            f"Unknown printer profile: {printer_id!r}. Valid: {sorted(PRINTER_PROFILES)} (or 'custom' with print.bedMm)."
+        )
+    profile = PRINTER_PROFILES[printer_id]
+    return profile, tuple(float(v) for v in profile["bed"])
+
+
+def _axis_angle_matrix(axis: np.ndarray, angle_rad: float) -> np.ndarray:
+    norm = float(np.linalg.norm(axis))
+    if norm <= 1e-12:
+        return np.eye(3, dtype=float)
+    ux, uy, uz = axis / norm
+    c = math.cos(angle_rad)
+    s = math.sin(angle_rad)
+    t = 1.0 - c
+    return np.array(
+        [
+            [t * ux * ux + c, t * ux * uy - s * uz, t * ux * uz + s * uy],
+            [t * ux * uy + s * uz, t * uy * uy + c, t * uy * uz - s * ux],
+            [t * ux * uz - s * uy, t * uy * uz + s * ux, t * uz * uz + c],
+        ],
+        dtype=float,
+    )
+
+
+def _joint_local_delta(joint: dict[str, Any], value: float) -> np.ndarray:
+    """Compute rigid 4x4 rest-to-posed delta matrix (in mm) for a single joint about its rest pivot and axis."""
+    pivot = np.asarray(joint["pivotMm"], dtype=float)
+    axis = np.asarray(joint["axis"], dtype=float)
+    norm = float(np.linalg.norm(axis))
+    u = axis / norm if norm > 1e-12 else np.array([0.0, 0.0, 1.0])
+
+    mat = np.eye(4, dtype=float)
+    if joint["type"] == "slide":
+        mat[:3, 3] = u * float(value)
+        return mat
+    rot = _axis_angle_matrix(u, math.radians(float(value)))
+    mat[:3, :3] = rot
+    mat[:3, 3] = pivot - rot @ pivot
+    return mat
+
+
+def compute_fk_deltas(joints: list[dict[str, Any]], pose: dict[str, float]) -> dict[str, np.ndarray]:
+    """Compute canonical 4x4 row-major rest-to-posed delta matrices M_delta(q) (mm) per part ID.
+
+    Since part geometries are baked in assembled world coordinates at q=0, applying
+    M_delta(q) maps any rest point p0 -> p(q) without double-translating pivots.
+    Parent deltas compose on the left: M_child_world = M_parent_world @ M_joint_local.
+    """
+    by_id = {j["id"]: j for j in joints}
+    joint_world: dict[str, np.ndarray] = {}
+
+    def resolve_joint(jid: str) -> np.ndarray:
+        if jid in joint_world:
+            return joint_world[jid]
+        j = by_id[jid]
+        val = float(pose.get(jid, j.get("initial", 0.0)))
+        local = _joint_local_delta(j, val)
+        parent_id = j.get("parent")
+        world = resolve_joint(parent_id) @ local if parent_id else local
+        joint_world[jid] = world
+        return world
+
+    part_deltas: dict[str, np.ndarray] = {}
+    for j in joints:
+        m = resolve_joint(j["id"])
+        for pid in j["parts"]:
+            part_deltas[pid] = m
+    return part_deltas
+
+
+def matrix4_to_col_major(mat: np.ndarray) -> list[float]:
+    """Flatten a 4x4 row-major matrix to a 16-float column-major array (Three.js Matrix4.fromArray order)."""
+    return [round(float(v), 6) for v in mat.T.reshape(16)]
+
+
+def _mat4_to_gp_trsf(mat: np.ndarray) -> gp_Trsf:
+    trsf = gp_Trsf()
+    trsf.SetValues(
+        float(mat[0, 0]), float(mat[0, 1]), float(mat[0, 2]), float(mat[0, 3]),
+        float(mat[1, 0]), float(mat[1, 1]), float(mat[1, 2]), float(mat[1, 3]),
+        float(mat[2, 0]), float(mat[2, 1]), float(mat[2, 2]), float(mat[2, 3]),
+    )
+    return trsf
+
+
+def _transformed_aabb(bounds: Any, mat: np.ndarray | None) -> np.ndarray:
+    if mat is None:
+        return np.asarray(bounds, dtype=float)
+    lo, hi = bounds[0], bounds[1]
+    corners = np.array(
+        list(itertools.product((float(lo[0]), float(hi[0])), (float(lo[1]), float(hi[1])), (float(lo[2]), float(hi[2])))),
+        dtype=float,
+    )
+    pts = corners @ mat[:3, :3].T + mat[:3, 3]
+    return np.vstack([pts.min(axis=0), pts.max(axis=0)])
+
+
 def _aabb_gap(b1: Any, b2: Any) -> float:
     """Return Chebyshev separation between two 3D bounding boxes (<=0 if overlapping)."""
     gaps = [
@@ -143,6 +432,24 @@ def _common_volume(a: Any, b: Any) -> float:
     return float(cq.Shape.cast(op.Shape()).Volume())
 
 
+def _common_volume_and_center(a: Any, b: Any) -> tuple[float, list[float] | None]:
+    """Return (overlap_volume_mm3, center_point_mm) for exact B-Rep intersection."""
+    op = BRepAlgoAPI_Common(a.wrapped, b.wrapped)
+    if not op.IsDone():
+        raise RuntimeError("OCCT could not intersect the shapes")
+    inter = cq.Shape.cast(op.Shape())
+    vol = float(inter.Volume())
+    if vol <= 0.05:
+        return vol, None
+    bb = inter.BoundingBox()
+    center = [
+        round((bb.xmin + bb.xmax) / 2.0, 3),
+        round((bb.ymin + bb.ymax) / 2.0, 3),
+        round((bb.zmin + bb.zmax) / 2.0, 3),
+    ]
+    return vol, center
+
+
 def _exact_distance(a: Any, b: Any) -> float:
     """Return the exact minimum distance between two shapes, raising if the kernel cannot compute it."""
     ext = BRepExtrema_DistShapeShape(a.wrapped, b.wrapped)
@@ -151,12 +458,159 @@ def _exact_distance(a: Any, b: Any) -> float:
     return float(ext.Value())
 
 
-def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, Any, Any]]:
-    """Cast inward rays from the mesh surface; return (thickness, point, direction) for opposed walls within reach.
+def _part_ancestor_chain(joints: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
+    """Map each part ID to its immutable ancestor joint chain (used to skip intra-link swept checks)."""
+    by_id = {j["id"]: j for j in joints}
+    chain_cache: dict[str, tuple[str, ...]] = {}
 
-    Every triangle is sampled at its centroid and large triangles get extra evenly spread points.
-    Only exits facing roughly away from the entry count, so sharp corners and chamfers are not walls.
-    """
+    def jchain(jid: str) -> tuple[str, ...]:
+        if jid in chain_cache:
+            return chain_cache[jid]
+        p = by_id[jid].get("parent")
+        c = (jchain(p) if p else ()) + (jid,)
+        chain_cache[jid] = c
+        return c
+
+    out: dict[str, tuple[str, ...]] = {}
+    for j in joints:
+        c = jchain(j["id"])
+        for pid in j["parts"]:
+            out[pid] = c
+    return out
+
+
+def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[dict[str, float]]:
+    """Generate up to MAX_SWEPT_POSES deterministic poses: per-joint sweeps, extreme corners, and motion key poses."""
+    joints = scene.get("joints") or []
+    if not joints or samples_per_joint <= 0:
+        return []
+    rest = {j["id"]: float(j.get("initial", 0.0)) for j in joints}
+    seen: set[tuple[tuple[str, float], ...]] = {tuple((k, round(v, 4)) for k, v in sorted(rest.items()))}
+    poses: list[dict[str, float]] = []
+
+    def add_pose(p: dict[str, float]) -> None:
+        if len(poses) >= MAX_SWEPT_POSES:
+            return
+        sig = tuple((k, round(float(v), 4)) for k, v in sorted(p.items()))
+        if sig in seen:
+            return
+        seen.add(sig)
+        poses.append({k: round(float(v), 4) for k, v in p.items()})
+
+    # 1. Extreme corner combinations for multi-joint mechanisms (catches 2-joint corner clashes)
+    if len(joints) >= 2:
+        limit_pairs = [[float(j["limits"][0]), float(j["limits"][1])] for j in joints[:4]]
+        for combo in itertools.product(*limit_pairs):
+            p = dict(rest)
+            for j, val in zip(joints[:4], combo):
+                p[j["id"]] = val
+            add_pose(p)
+
+    # 2. Per-joint sweep samples across [lo, hi]
+    n = max(2, int(samples_per_joint))
+    for j in joints:
+        lo, hi = float(j["limits"][0]), float(j["limits"][1])
+        for k in range(n):
+            val = lo + (hi - lo) * (k / (n - 1))
+            p = dict(rest)
+            p[j["id"]] = val
+            add_pose(p)
+
+    # 3. Key trajectory poses from MuJoCo motion if present
+    qpos_frames = (scene.get("motion") or {}).get("qpos") or []
+    if qpos_frames and len(poses) < MAX_SWEPT_POSES:
+        step = max(1, len(qpos_frames) // 5)
+        for frame in qpos_frames[::step]:
+            if len(frame) == len(joints):
+                add_pose({j["id"]: float(v) for j, v in zip(joints, frame)})
+
+    return poses[:MAX_SWEPT_POSES]
+
+
+def check_swept_joints(
+    scene: dict[str, Any],
+    shapes: dict[str, Any],
+    meshes: dict[str, tm.Trimesh],
+    *,
+    ignore_pairs: set[tuple[str, str]],
+    samples_per_joint: int = 7,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Run exact OCCT B-Rep interference checks across sampled articulated joint poses."""
+    joints = scene.get("joints") or []
+    poses = _sample_swept_poses(scene, samples_per_joint)
+    if not joints or not poses:
+        return [], [], 0
+
+    parts = scene["parts"]
+    chains = _part_ancestor_chain(joints)
+    candidate_pairs: list[tuple[str, str]] = []
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts)):
+            id_a, id_b = parts[i]["id"], parts[j]["id"]
+            if tuple(sorted((id_a, id_b))) in ignore_pairs:
+                continue
+            # Skip pairs rigidly locked on the exact same kinematic link (including both static)
+            if chains.get(id_a, ()) == chains.get(id_b, ()):
+                continue
+            candidate_pairs.append((id_a, id_b))
+
+    if not candidate_pairs:
+        return [], [], len(poses)
+
+    clashes: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    worst_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for pose in poses:
+        deltas = compute_fk_deltas(joints, pose)
+        moved_shapes: dict[str, Any] = {}
+        moved_aabbs: dict[str, np.ndarray] = {}
+
+        def get_aabb(pid: str) -> np.ndarray:
+            if pid not in moved_aabbs:
+                moved_aabbs[pid] = _transformed_aabb(meshes[pid].bounds, deltas.get(pid))
+            return moved_aabbs[pid]
+
+        def get_shape(pid: str) -> Any:
+            if pid not in moved_shapes:
+                m = deltas.get(pid)
+                moved_shapes[pid] = shapes[pid].moved(cq.Location(_mat4_to_gp_trsf(m))) if m is not None else shapes[pid]
+            return moved_shapes[pid]
+
+        for id_a, id_b in candidate_pairs:
+            if _aabb_gap(get_aabb(id_a), get_aabb(id_b)) > 0.05:
+                continue
+            try:
+                vol, center = _common_volume_and_center(get_shape(id_a), get_shape(id_b))
+            except Exception as exc:
+                errors.append(
+                    {
+                        "check": "sweptInterference",
+                        "subjects": [id_a, id_b],
+                        "pose": pose,
+                        "message": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+                continue
+            if vol > 0.05:
+                pair_key = tuple(sorted((id_a, id_b)))
+                prev = worst_by_pair.get(pair_key)
+                if prev is None or vol > prev["overlapVolumeMm3"]:
+                    worst_by_pair[pair_key] = {
+                        "partA": id_a,
+                        "partB": id_b,
+                        "overlapVolumeMm3": round(vol, 3),
+                        "pose": dict(pose),
+                        "pointMm": center,
+                        "severity": "fail",
+                    }
+
+    clashes = list(worst_by_pair.values())
+    return clashes, errors, len(poses)
+
+
+def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, Any, Any]]:
+    """Cast inward rays from the mesh surface; return (thickness, point, direction) for opposed walls within reach."""
     tris = np.asarray(mesh.triangles)
     normals = np.asarray(mesh.face_normals)
     areas = np.asarray(mesh.area_faces)
@@ -186,9 +640,8 @@ def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, A
         ray, tri = np.nonzero(near)
         ray += start
         facing = np.einsum("ij,ij->i", dirs[ray], normals[tri])
-        keep = facing > 1e-6  # the ray can only leave the solid through an outward-facing triangle
+        keep = facing > 1e-6
         ray, tri, facing = ray[keep], tri[keep], facing[keep]
-        # Moller-Trumbore intersection on the surviving ray/triangle pairs
         d = dirs[ray]
         h = np.cross(d, e2[tri])
         det = np.einsum("ij,ij->i", e1[tri], h)
@@ -211,11 +664,7 @@ def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, A
 
 
 def find_thin_wall(shape: Any, mesh: tm.Trimesh, min_wall_mm: float) -> tuple[float, list[float]] | None:
-    """Return (thickness, location) of the thinnest wall below min_wall_mm, or None if no sample is below it.
-
-    Candidates come from the mesh and are re-measured on the B-Rep, so tessellation error on
-    curved walls cannot fail a wall that is exactly at the limit.
-    """
+    """Return (thickness, location) of the thinnest wall below min_wall_mm, or None if no sample is below it."""
     if min_wall_mm <= 0:
         return None
     slack = 2.0 * MESH_TOLERANCE_MM
@@ -234,8 +683,7 @@ def find_thin_wall(shape: Any, mesh: tm.Trimesh, min_wall_mm: float) -> tuple[fl
         entry = min(hits, key=abs, default=None)
         leaving = [w for w in hits if entry is not None and w > entry + 1e-4]
         if hits and not leaving:
-            continue  # the exact solid extends past the limit here; the mesh hit was a sliver
-        # If the exact ray missed entirely, keep the mesh value padded by its worst-case error.
+            continue
         thickness = leaving[0] - entry if leaving else approx + slack
         if thickness < min_wall_mm - LIMIT_EPS_MM and (best is None or thickness < best[0]):
             best = (thickness, [round(float(c), 3) for c in point])
@@ -257,8 +705,6 @@ def analyze_printability(
     min_z = float(mesh.bounds[0][2])
     total_area = float(areas.sum()) or 1.0
 
-    # A downward face steeper than overhang_angle_deg from vertical has normal_z < -sin(angle)
-    # (e.g. horizontal roof has normal_z = -1.0; 45 deg overhang has normal_z = -0.7071).
     z_thresh = -math.sin(math.radians(overhang_angle_deg))
     not_bed = centroids_z > (min_z + 0.2)
     overhang_mask = not_bed & (normals[:, 2] < z_thresh)
@@ -308,20 +754,16 @@ def run_geospec(
     meshes: dict[str, tm.Trimesh],
     rig: dict[str, Any] | None = None,
     bed: tuple[float, float, float] | None = None,
+    *,
+    check_swept: bool | None = None,
 ) -> dict[str, Any]:
-    """Run deterministic B-Rep interference, clearance, PCB keep-out, and DFM checks.
-
-    ``passed`` is False when any limit is broken or any check could not be completed.
-    Touching parts are reported as "contact" and allowed; overhangs are advisory.
-    """
+    """Run deterministic B-Rep interference, clearance, swept-pose, PCB keep-out, and DFM checks."""
     rig_data = rig or DEFAULT_RIG
     gs = rig_data.get("geospec") or DEFAULT_RIG["geospec"]
     pr = rig_data.get("print") or DEFAULT_RIG["print"]
     pcb = rig_data.get("pcb") or DEFAULT_RIG["pcb"]
 
-    printer_id = pr.get("printer") or "bambu_a1"
-    profile = PRINTER_PROFILES.get(printer_id, PRINTER_PROFILES["bambu_a1"])
-    bed_dims = tuple(float(v) for v in (bed or profile["bed"]))
+    _profile, bed_dims = resolve_bed_dims(rig_data, bed=bed)
 
     ignore_pairs = {
         tuple(sorted((str(a), str(b))))
@@ -333,6 +775,8 @@ def run_geospec(
     min_wall = float(gs.get("minWallMm", 0.8))
     overhang_angle = float(pr.get("overhangAngleDeg", 45.0))
     max_overhang_pct = float(gs.get("maxOverhangPct", 35.0))
+    swept_enabled = bool(gs.get("checkSweptJoints", True)) if check_swept is None else bool(check_swept)
+    swept_samples = int(gs.get("sweptSamples", 7))
 
     parts = scene["parts"]
     interferences: list[dict[str, Any]] = []
@@ -342,6 +786,9 @@ def run_geospec(
     def record_error(check: str, subjects: list[str], exc: Exception | str) -> None:
         message = exc if isinstance(exc, str) else f"{type(exc).__name__}: {exc}"
         errors.append({"check": check, "subjects": subjects, "message": message})
+
+    if rig_data.get("_pcbFactsError"):
+        record_error("pcbFacts", ["pcb-facts.json"], str(rig_data["_pcbFactsError"]))
 
     if gs.get("checkInterference", True):
         for i in range(len(parts)):
@@ -397,6 +844,18 @@ def run_geospec(
                         }
                     )
 
+    swept_interferences: list[dict[str, Any]] = []
+    swept_poses_checked = 0
+    if swept_enabled and swept_samples > 0 and scene.get("joints"):
+        swept_interferences, swept_errs, swept_poses_checked = check_swept_joints(
+            scene,
+            shapes,
+            meshes,
+            ignore_pairs=ignore_pairs,
+            samples_per_joint=swept_samples,
+        )
+        errors.extend(swept_errs)
+
     # Check declared PCB keep-out zones against printable enclosure parts
     keep_out_checks: list[dict[str, Any]] = []
     for zone in pcb.get("keepOutsMm") or []:
@@ -440,7 +899,6 @@ def run_geospec(
             }
         )
 
-    # Printability analysis for printable parts
     printability = [
         analyze_printability(
             part,
@@ -457,7 +915,6 @@ def run_geospec(
         if item["wallError"]:
             record_error("wall", [item["id"]], item["wallError"])
 
-    # Overall assembly bounds
     if meshes:
         all_mins = [min(float(m.bounds[0][ax]) for m in meshes.values()) for ax in range(3)]
         all_maxs = [max(float(m.bounds[1][ax]) for m in meshes.values()) for ax in range(3)]
@@ -472,8 +929,10 @@ def run_geospec(
     overhang_warnings = sum(1 for item in printability if item["needsSupports"])
     clearance_violations = sum(1 for c in clearances if c["status"] == "tight")
     wall_violations = sum(1 for item in printability if item["thinnestWallMm"] is not None)
+    swept_violations = len(swept_interferences)
     passed = (
         not interferences
+        and swept_violations == 0
         and clearance_violations == 0
         and keep_out_violations == 0
         and wall_violations == 0
@@ -481,12 +940,20 @@ def run_geospec(
         and not errors
     )
 
+    warnings: list[str] = []
+    if rig_data.get("_pcbFactsWarning"):
+        warnings.append(str(rig_data["_pcbFactsWarning"]))
+    if rig_data.get("_pcbPlacementWarning"):
+        warnings.append(str(rig_data["_pcbPlacementWarning"]))
+
     return {
         "passed": passed,
         "summary": {
             "partCount": len(parts),
             "printableCount": len(printability),
             "interferenceCount": len(interferences),
+            "sweptViolations": swept_violations,
+            "sweptPosesChecked": swept_poses_checked,
             "clearanceViolations": clearance_violations,
             "keepOutViolations": keep_out_violations,
             "wallViolations": wall_violations,
@@ -495,14 +962,19 @@ def run_geospec(
             "boundsOk": bounds_ok,
         },
         "errors": errors,
+        "warnings": warnings,
         "interferenceChecked": bool(gs.get("checkInterference", True)),
         "ignoredPairs": sorted(list(pair) for pair in ignore_pairs),
+        "pcbFactsPresent": bool(rig_data.get("_pcbFactsPresent")),
+        "pcbFactsStale": bool(rig_data.get("_pcbFactsStale")),
+        "pcbFactsWarning": rig_data.get("_pcbFactsWarning"),
         "minClearanceMm": min_clearance,
         "minWallMm": min_wall,
         "boundsMm": overall_bounds,
         "maxBoundsMm": max_bounds,
         "bedMm": list(bed_dims),
         "interferences": interferences,
+        "sweptInterferences": swept_interferences,
         "clearances": clearances,
         "keepOutChecks": keep_out_checks,
         "printability": printability,
@@ -511,29 +983,36 @@ def run_geospec(
 
 def find_orcaslicer_cli() -> Path | None:
     """Locate an externally installed OrcaSlicer CLI binary (strict AGPLv3 sidecar isolation)."""
+    override = (os.environ.get("BENCHFORM_ORCASLICER") or "").strip()
+    if override:
+        if override.lower() in ("0", "false", "none", "off"):
+            return None
+        candidate = Path(override)
+        return candidate if candidate.is_file() else None
     for name in ("orca-slicer", "OrcaSlicer", "orca-slicer.exe"):
         found = shutil.which(name)
         if found:
             return Path(found)
-    win_candidates = [
+    candidates = [
         Path(r"C:\Program Files\OrcaSlicer\orca-slicer.exe"),
         Path(r"C:\Program Files\OrcaSlicer\OrcaSlicer.exe"),
+        Path("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
     ]
-    for candidate in win_candidates:
+    for candidate in candidates:
         if candidate.is_file():
             return candidate
     return None
 
 
-def _parse_orca_slice_info(gcode_3mf: Path) -> dict[str, Any] | None:
+def _parse_orca_slice_info(gcode_3mf: Path) -> tuple[dict[str, Any] | None, str | None]:
     """Extract estimated print time & filament weight from an OrcaSlicer .gcode.3mf archive."""
     if not gcode_3mf.is_file():
-        return None
+        return None, f"Expected OrcaSlicer output file not found: {gcode_3mf.name}"
     try:
         with zipfile.ZipFile(gcode_3mf) as zf:
             info_name = next((n for n in zf.namelist() if n.endswith("slice_info.config")), None)
             if not info_name:
-                return None
+                return None, f"{gcode_3mf.name} did not contain slice_info.config"
             root = ET.fromstring(zf.read(info_name))
             meta: dict[str, str] = {}
             for elem in root.iter("metadata"):
@@ -545,9 +1024,9 @@ def _parse_orca_slice_info(gcode_3mf: Path) -> dict[str, Any] | None:
                 "estimatedSeconds": float(meta["prediction"]) if "prediction" in meta else None,
                 "estimatedFilamentG": float(meta["weight"]) if "weight" in meta else None,
                 "rawMetadata": meta,
-            }
-    except Exception:
-        return None
+            }, None
+    except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError) as exc:
+        return None, f"Failed to parse OrcaSlicer slice_info.config ({type(exc).__name__}: {exc})"
 
 
 def slice_plate_analysis(
@@ -562,25 +1041,45 @@ def slice_plate_analysis(
     layer_height_mm: float | None = None,
     infill_pct: int | None = None,
     output_3mf: Path | None = None,
+    include_printability: bool = True,
+    run_orca: bool = True,
 ) -> dict[str, Any]:
-    """Pack printable parts onto a build plate, run OrcaSlicer CLI if installed, and return print telemetry."""
+    """Pack printable parts onto a build plate, optionally run OrcaSlicer CLI, and return print telemetry."""
     rig_data = rig or DEFAULT_RIG
     pr = rig_data.get("print") or DEFAULT_RIG["print"]
     gs = rig_data.get("geospec") or DEFAULT_RIG["geospec"]
 
-    printer_id = printer or pr.get("printer") or "bambu_a1"
-    if printer_id not in PRINTER_PROFILES:
-        raise ValueError(f"Unknown printer profile: {printer_id!r}. Valid: {sorted(PRINTER_PROFILES)}")
-    profile = PRINTER_PROFILES[printer_id]
-    bed = tuple(float(v) for v in profile["bed"])
+    profile, bed = resolve_bed_dims(rig_data, printer=printer)
 
     mat_id = (material or pr.get("material") or "pla").lower()
     if mat_id not in MATERIALS:
         raise ValueError(f"Unknown material: {mat_id!r}. Valid: {sorted(MATERIALS)}")
     mat = MATERIALS[mat_id]
 
-    layer_h = float(layer_height_mm if layer_height_mm is not None else pr.get("layerHeightMm", 0.2))
-    infill = int(infill_pct if infill_pct is not None else pr.get("infillPct", 20))
+    raw_layer = layer_height_mm if layer_height_mm is not None else pr.get("layerHeightMm", 0.2)
+    try:
+        layer_h = float(raw_layer)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"layer_height_mm must be finite and between 0.04 and 1.2 mm (got {raw_layer!r}). Typical FDM values: 0.12, 0.16, 0.20, 0.28."
+        ) from exc
+    if not math.isfinite(layer_h) or not (0.04 <= layer_h <= 1.2):
+        raise ValueError(
+            f"layer_height_mm must be finite and between 0.04 and 1.2 mm (got {raw_layer!r}). Typical FDM values: 0.12, 0.16, 0.20, 0.28."
+        )
+
+    raw_infill = infill_pct if infill_pct is not None else pr.get("infillPct", 20)
+    try:
+        infill = int(raw_infill)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"infill_pct must be an integer between 0 and 100 (got {raw_infill!r}). Typical values: 15-25."
+        ) from exc
+    if not (0 <= infill <= 100):
+        raise ValueError(
+            f"infill_pct must be an integer between 0 and 100 (got {raw_infill!r}). Typical values: 15-25."
+        )
+
     overhang_angle = float(pr.get("overhangAngleDeg", 45.0))
     max_overhang_pct = float(gs.get("maxOverhangPct", 35.0))
     min_wall = float(gs.get("minWallMm", 0.8))
@@ -590,8 +1089,11 @@ def slice_plate_analysis(
         return {
             "passed": False,
             "slicerBackend": "benchform-analytical",
+            "orcaAvailable": find_orcaslicer_cli() is not None,
+            "orcaError": None,
             "error": "No printable parts (role='print') in assembly.",
             "printer": profile,
+            "material": mat,
         }
 
     fits = True
@@ -603,7 +1105,6 @@ def slice_plate_analysis(
         fits = False
         fit_error = str(exc)
 
-    # Analytical telemetry
     total_vol_cm3 = sum(float(p["volume"]) for p in printable) / 1000.0
     max_z = max(float(meshes[p["id"]].extents[2]) for p in printable)
     layers = max(1, math.ceil(max_z / layer_h))
@@ -612,23 +1113,27 @@ def slice_plate_analysis(
     filament_m = round(mass_g / (mat["density"] * math.pi * 0.875 * 0.875), 2)
     est_minutes = max(4, round(total_vol_cm3 * (0.2 / layer_h) * (0.55 + 0.45 * infill / 100.0) * 1.65 / mat["speed"] + 4))
 
-    part_reports = [
-        analyze_printability(
-            p,
-            shapes[p["id"]],
-            meshes[p["id"]],
-            overhang_angle_deg=overhang_angle,
-            min_wall_mm=min_wall,
-            max_overhang_pct=max_overhang_pct,
-        )
-        for p in printable
-    ]
-    overhang_warnings = [w for r in part_reports for w in r["warnings"]]
+    part_reports: list[dict[str, Any]] = []
+    overhang_warnings: list[str] = []
+    if include_printability:
+        part_reports = [
+            analyze_printability(
+                p,
+                shapes[p["id"]],
+                meshes[p["id"]],
+                overhang_angle_deg=overhang_angle,
+                min_wall_mm=min_wall,
+                max_overhang_pct=max_overhang_pct,
+            )
+            for p in printable
+        ]
+        overhang_warnings = [w for r in part_reports for w in r["warnings"]]
 
     footprint = [0.0, 0.0]
     exported_3mf: str | None = None
     slicer_backend = "benchform-analytical"
-    orca_info = None
+    orca = find_orcaslicer_cli()
+    orca_error: str | None = None
 
     if fits:
         plate = tm.Scene()
@@ -641,47 +1146,73 @@ def slice_plate_analysis(
             min_y = min(min_y, float(m.bounds[0][1]))
             max_x = max(max_x, float(m.bounds[1][0]))
             max_y = max(max_y, float(m.bounds[1][1]))
-            plate.add_geometry(m, node_name=p["id"], geom_name=p["id"])
+            if output_3mf or (run_orca and orca is not None):
+                plate.add_geometry(m, node_name=p["id"], geom_name=p["id"])
         footprint = [round(max_x - min_x, 2), round(max_y - min_y, 2)]
 
-        with tempfile.TemporaryDirectory() as td:
-            target_3mf = output_3mf.resolve() if output_3mf else (Path(td) / "plate.3mf")
-            target_3mf.parent.mkdir(parents=True, exist_ok=True)
-            plate.export(file_obj=str(target_3mf))
-            if output_3mf:
-                exported_3mf = str(target_3mf)
+        if output_3mf or (run_orca and orca is not None):
+            with tempfile.TemporaryDirectory() as td:
+                target_3mf = output_3mf.resolve() if output_3mf else (Path(td) / "plate.3mf")
+                target_3mf.parent.mkdir(parents=True, exist_ok=True)
+                plate.export(file_obj=str(target_3mf))
+                if output_3mf:
+                    exported_3mf = str(target_3mf)
 
-            # Optional isolated OrcaSlicer CLI sidecar invocation (strict AGPLv3 boundary)
-            orca = find_orcaslicer_cli()
-            if orca is not None:
-                out_dir = Path(td) / "orca_out"
-                out_dir.mkdir(exist_ok=True)
-                try:
-                    proc = subprocess.run(
-                        [str(orca), "--slice", "0", "--outputdir", str(out_dir), str(target_3mf)],
-                        capture_output=True,
-                        text=True,
-                        timeout=45,
-                        check=False,
-                    )
-                    if proc.returncode == 0:
-                        gcode_3mf = next(out_dir.glob("*.gcode.3mf"), None)
-                        if gcode_3mf:
-                            orca_info = _parse_orca_slice_info(gcode_3mf)
-                            if orca_info:
-                                slicer_backend = "orcaslicer-cli"
-                                if orca_info.get("estimatedFilamentG"):
-                                    mass_g = round(float(orca_info["estimatedFilamentG"]), 2)
-                                if orca_info.get("estimatedSeconds"):
-                                    est_minutes = max(1, round(float(orca_info["estimatedSeconds"]) / 60.0))
-                except Exception:
-                    pass
+                if run_orca and orca is not None:
+                    out_dir = Path(td) / "orca_out"
+                    out_dir.mkdir(exist_ok=True)
+                    try:
+                        proc = subprocess.run(
+                            [str(orca), "--slice", "0", "--outputdir", str(out_dir), str(target_3mf)],
+                            capture_output=True,
+                            text=True,
+                            timeout=45,
+                            check=False,
+                        )
+                    except subprocess.TimeoutExpired:
+                        orca_error = (
+                            f"OrcaSlicer CLI ({orca}) timed out after 45s; fell back to analytical estimates "
+                            "(set BENCHFORM_ORCASLICER=0 to disable)."
+                        )
+                    except OSError as exc:
+                        orca_error = (
+                            f"Could not execute OrcaSlicer CLI ({orca}): {exc}; fell back to analytical estimates."
+                        )
+                    else:
+                        if proc.returncode != 0:
+                            stderr_tail = (proc.stderr or proc.stdout or "").strip()[-500:]
+                            orca_error = (
+                                f"OrcaSlicer CLI ({orca}) exited with code {proc.returncode}"
+                                + (f": {stderr_tail}" if stderr_tail else "")
+                                + "; fell back to analytical estimates (set BENCHFORM_ORCASLICER=0 to disable)."
+                            )
+                        else:
+                            gcode_3mf = next(out_dir.glob("*.gcode.3mf"), None)
+                            if gcode_3mf is None:
+                                orca_error = (
+                                    f"OrcaSlicer CLI ({orca}) exited 0 but produced no .gcode.3mf output; "
+                                    "fell back to analytical estimates."
+                                )
+                            else:
+                                orca_info, parse_err = _parse_orca_slice_info(gcode_3mf)
+                                if parse_err or not orca_info:
+                                    orca_error = (
+                                        f"{parse_err or 'Missing OrcaSlicer metadata'}; "
+                                        "fell back to analytical estimates."
+                                    )
+                                else:
+                                    slicer_backend = "orcaslicer-cli"
+                                    if orca_info.get("estimatedFilamentG"):
+                                        mass_g = round(float(orca_info["estimatedFilamentG"]), 2)
+                                    if orca_info.get("estimatedSeconds"):
+                                        est_minutes = max(1, round(float(orca_info["estimatedSeconds"]) / 60.0))
 
     return {
         "passed": fits,
         "fitError": fit_error,
         "slicerBackend": slicer_backend,
-        "orcaAvailable": find_orcaslicer_cli() is not None,
+        "orcaAvailable": orca is not None,
+        "orcaError": orca_error,
         "printer": profile,
         "material": mat,
         "layerHeightMm": layer_h,

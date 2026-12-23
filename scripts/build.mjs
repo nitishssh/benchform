@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const assetsDir = path.join(root, 'outputs', 'Benchform', 'plugins', 'benchform', 'skills', 'benchform', 'assets')
-const entry = path.join(assetsDir, 'source.js')
+const entry = path.join(assetsDir, 'src', 'main.js')
 const outfile = path.join(assetsDir, 'studio.js')
 const licenseFile = path.join(assetsDir, 'THREE-LICENSE.txt')
 

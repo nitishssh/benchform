@@ -1,0 +1,9 @@
+# Benchform changelog
+
+## 0.8.4
+
+- Use the same embedded Geist Sans typeface and soft orange highlights across the editor, Try it, Build it, and PCB inspector.
+- Move the Reachy assembly in the workshop and inspect simulated contact stops, cable tension, and motor loads. Replay the 121 reference frames separately. The simulation sends no hardware commands.
+- Preview multi-joint mechanisms and check swept motion, wall thickness, and PCB keep-outs.
+- Verify tscircuit boards through the optional Node worker and inspect the results alongside the CAD model.
+- Check the plugin's documented tool arguments against the running MCP server.

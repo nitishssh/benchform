@@ -208,6 +208,230 @@ class SliceTests(unittest.TestCase):
             report = gs.slice_plate_analysis(*evaluate(box(30, 30, 0.6)), studio.pack_plate)
         self.assertTrue(any("0.600 mm" in w for w in report["warnings"]), report["warnings"])
 
+    def test_slice_validation_rejects_bad_inputs(self) -> None:
+        ev = evaluate(box(20, 20, 10))
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=None):
+            for bad_lh in (0.0, -0.2, float("nan"), 5.0):
+                with self.subTest(layer_height_mm=bad_lh), self.assertRaises(ValueError):
+                    gs.slice_plate_analysis(*ev, studio.pack_plate, layer_height_mm=bad_lh)
+            for bad_inf in (-1, 101, 999):
+                with self.subTest(infill_pct=bad_inf), self.assertRaises(ValueError):
+                    gs.slice_plate_analysis(*ev, studio.pack_plate, infill_pct=bad_inf)
+
+    def test_custom_bed_dims_override_from_rig(self) -> None:
+        rig = gs._deep_merge(gs.DEFAULT_RIG, {"print": {"bedMm": [120.0, 120.0, 120.0]}})
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=None):
+            report = gs.slice_plate_analysis(*evaluate(box(140, 20, 10)), studio.pack_plate, rig=rig)
+        self.assertTrue(report["fitError"])
+        self.assertFalse(report["passed"])
+
+    def test_orca_errors_populated_on_nonzero_timeout_and_corrupt_xml(self) -> None:
+        ev = evaluate(box(20, 20, 10))
+        fake_orca = Path("fake-orca-cli")
+
+        # 1. Non-zero exit
+        fake_proc = SimpleNamespace(returncode=2, stdout="", stderr="orca exploded")
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
+            gs.subprocess, "run", return_value=fake_proc
+        ):
+            rep1 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
+        self.assertEqual(rep1["slicerBackend"], "benchform-analytical")
+        self.assertIn("orca exploded", rep1.get("orcaError") or "")
+
+        # 2. Timeout
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
+            gs.subprocess, "run", side_effect=gs.subprocess.TimeoutExpired("orca", 10)
+        ):
+            rep2 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
+        self.assertIn("timed out", (rep2.get("orcaError") or "").lower())
+
+        # 3. Corrupt slice_info.config inside produced .3mf
+        import zipfile
+
+        def write_corrupt_3mf(cmd, **_kwargs):
+            out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+            with zipfile.ZipFile(out_dir / "plate.gcode.3mf", "w") as zf:
+                zf.writestr("Metadata/slice_info.config", "<corrupt><xml")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
+            gs.subprocess, "run", side_effect=write_corrupt_3mf
+        ):
+            rep3 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
+        self.assertIn("slice_info.config", rep3.get("orcaError") or "")
+
+
+class MultiJointAndSweptTests(unittest.TestCase):
+    def _two_joint_module(self, *, colliding: bool = False):
+        def build(p):
+            base = box(20, 20, 10, (0, 0, 5))
+            arm = box(40, 8, 8, (25, 0, 16))
+            tip = box(10, 8, 8, (52, 0, 16))
+            parts = [
+                ("base", "Base", base.val(), "#556677", "print"),
+                ("arm", "Arm", arm.val(), "#cc7733", "print"),
+                ("tip", "Tip", tip.val(), "#33aa88", "print"),
+            ]
+            if colliding:
+                # Post located at ~45 deg sweep arc of the arm (clear at 0 deg, collides at +45 deg)
+                post = box(12, 12, 30, (22, 22, 15))
+                parts.append(("post", "Post", post.val(), "#aa3344", "print"))
+            return parts
+
+        return SimpleNamespace(
+            title="Two-Joint Rig",
+            params={},
+            steps=["Print."],
+            joints=[
+                {
+                    "id": "shoulder",
+                    "name": "Shoulder",
+                    "parts": ["arm"],
+                    "pivotMm": [5.0, 0.0, 16.0],
+                    "axis": [0, 0, 1],
+                    "limits": [-60, 60],
+                },
+                {
+                    "id": "wrist",
+                    "name": "Wrist slide",
+                    "parent": "shoulder",
+                    "type": "slide",
+                    "parts": ["tip"],
+                    "pivotMm": [45.0, 0.0, 16.0],
+                    "axis": [1, 0, 0],
+                    "limits": [0, 15],
+                },
+            ],
+            build=build,
+        )
+
+    def test_three_way_fk_numerical_parity_and_mujoco_motion(self) -> None:
+        import subprocess
+        import numpy as np
+
+        mod = self._two_joint_module(colliding=False)
+        scene, shapes, meshes = studio.evaluate(mod, {})
+        self.assertIn("joints", scene)
+        self.assertEqual(len(scene["joints"]), 2)
+        self.assertIn("motion", scene)
+        self.assertIsInstance(scene["track"], list)
+        self.assertGreater(len(scene["motion"]["qpos"]), 20)
+
+        # 1. Identity at zero pose
+        zero_deltas = gs.compute_fk_deltas(scene["joints"], {"shoulder": 0.0, "wrist": 0.0})
+        for pid in ("arm", "tip"):
+            self.assertTrue(np.allclose(zero_deltas[pid], np.eye(4), atol=1e-9))
+
+        # 2. Non-zero pose: compare geospec.compute_fk_deltas (OCCT) vs MuJoCo recorded frame vs Node joints.js
+        q = {"shoulder": 35.0, "wrist": 10.0}
+        occt_deltas = gs.compute_fk_deltas(scene["joints"], q)
+
+        # Evaluate JS computePartDeltas directly using Node + local three
+        js_code = f"""
+import * as T from 'three';
+const joints = {json.dumps(scene['joints'])};
+const values = {json.dumps(q)};
+function jointLocalDelta(j, value) {{
+  const m = new T.Matrix4();
+  const axis = new T.Vector3(j.axis[0], j.axis[1], j.axis[2]).normalize();
+  if (j.type === 'slide') return m.makeTranslation(axis.x * value, axis.y * value, axis.z * value);
+  const rad = (value * Math.PI) / 180;
+  const p = new T.Vector3(j.pivotMm[0], j.pivotMm[1], j.pivotMm[2]);
+  return m.multiplyMatrices(
+    new T.Matrix4().makeTranslation(p.x, p.y, p.z),
+    new T.Matrix4().makeRotationAxis(axis, rad)
+  ).multiply(new T.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+}}
+const byId = new Map(joints.map(j => [j.id, j]));
+const resolved = new Map();
+function resolve(id) {{
+  if (resolved.has(id)) return resolved.get(id);
+  const j = byId.get(id);
+  const local = jointLocalDelta(j, values[id] ?? 0);
+  const world = j.parent ? new T.Matrix4().multiplyMatrices(resolve(j.parent), local) : local;
+  resolved.set(id, world);
+  return world;
+}}
+const out = {{}};
+for (const j of joints) {{
+  const m = resolve(j.id);
+  for (const pid of j.parts) out[pid] = Array.from(m.elements);
+}}
+console.log(JSON.stringify(out));
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", js_code],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        js_deltas = json.loads(proc.stdout)
+        for pid in ("arm", "tip"):
+            col_occt = gs.matrix4_to_col_major(occt_deltas[pid])
+            max_err = max(abs(a - b) for a, b in zip(col_occt, js_deltas[pid]))
+            self.assertLess(max_err, 1e-4, f"FK parity mismatch on {pid}: {max_err}")
+
+        # Verify MuJoCo frame 10 partTransforms matches geospec.compute_fk_deltas at frame 10 q
+        motion = scene["motion"]
+        frame_pose = dict(zip(motion["joints"], motion["qpos"][10], strict=True))
+        fr_deltas = gs.compute_fk_deltas(scene["joints"], frame_pose)
+        for pid in ("arm", "tip"):
+            expected = gs.matrix4_to_col_major(fr_deltas[pid])
+            actual = motion["transforms"][pid][10]
+            max_err = max(abs(a - b) for a, b in zip(expected, actual))
+            self.assertLess(max_err, 1e-4, f"MuJoCo frame parity mismatch on {pid}: {max_err}")
+
+    def test_joint_validation_errors(self) -> None:
+        # 1. Mutual exclusion: both joint and joints
+        both_mod = SimpleNamespace(
+            title="Both",
+            params={},
+            steps=[],
+            joint={"moving": ["p0"], "limit": 30},
+            joints=[{"id": "j1", "parts": ["p0"], "limits": [-30, 30]}],
+            build=lambda p: [("p0", "P0", box(10, 10, 10).val(), "#aabbcc", "print")],
+        )
+        with self.assertRaises(ValueError):
+            studio.evaluate(both_mod, {})
+
+        # 2. Cyclic parent chain a -> b -> a
+        cycle_mod = SimpleNamespace(
+            title="Cycle",
+            params={},
+            steps=[],
+            joints=[
+                {"id": "a", "parent": "b", "parts": ["p0"], "limits": [-30, 30]},
+                {"id": "b", "parent": "a", "parts": ["p1"], "limits": [-30, 30]},
+            ],
+            build=lambda p: [
+                ("p0", "P0", box(10, 10, 10).val(), "#aabbcc", "print"),
+                ("p1", "P1", box(10, 10, 10, (20, 0, 0)).val(), "#aabbcc", "print"),
+            ],
+        )
+        with self.assertRaises(ValueError):
+            studio.evaluate(cycle_mod, {})
+
+    def test_swept_pose_interference_fails_and_opt_out_passes(self) -> None:
+        mod = self._two_joint_module(colliding=True)
+        scene, shapes, meshes = studio.evaluate(mod, {})
+
+        # At rest pose (0 deg), arm and post do NOT overlap; swept check catches collision at +45 deg
+        report = gs.run_geospec(scene, shapes, meshes, rig=gs.DEFAULT_RIG)
+        self.assertEqual(report["summary"]["interferenceCount"], 0)
+        self.assertFalse(report["passed"])
+        self.assertGreater(report["summary"]["sweptViolations"], 0)
+        hit = report["sweptInterferences"][0]
+        self.assertIn("pose", hit)
+        self.assertIn("pointMm", hit)
+
+        # Opting out of swept checks skips them
+        rig_skip = gs._deep_merge(gs.DEFAULT_RIG, {"geospec": {"checkSweptJoints": False}})
+        report_skip = gs.run_geospec(scene, shapes, meshes, rig=rig_skip)
+        self.assertEqual(report_skip["sweptInterferences"], [])
+        self.assertTrue(report_skip["passed"], report_skip)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

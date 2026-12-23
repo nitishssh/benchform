@@ -2,7 +2,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = []
 # ///
-"""Reproducibly package outputs/Benchform into outputs/Benchform-plugin.zip."""
+"""Reproducibly package outputs/Benchform into outputs/Benchform-plugin.zip (uv-only, <1 MB)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_DIR = ROOT / "outputs" / "Benchform"
 OUT_ZIP = ROOT / "outputs" / "Benchform-plugin.zip"
+MAX_ZIP_BYTES = 1024 * 1024  # 1 MB guardrail (core plugin stays uv-only, zero node_modules)
 
 REQUIRED_FILES = [
     ".agents/plugins/marketplace.json",
@@ -23,16 +24,24 @@ REQUIRED_FILES = [
     "plugins/benchform/.mcp.json",
     "plugins/benchform/skills/benchform/SKILL.md",
     "plugins/benchform/skills/benchform/assets/THREE-LICENSE.txt",
+    "plugins/benchform/skills/benchform/assets/GEIST-LICENSE.txt",
     "plugins/benchform/skills/benchform/assets/index.html",
     "plugins/benchform/skills/benchform/assets/model.py",
-    "plugins/benchform/skills/benchform/assets/source.js",
+    "plugins/benchform/skills/benchform/assets/src/main.js",
+    "plugins/benchform/skills/benchform/assets/src/trial.js",
+    "plugins/benchform/skills/benchform/scripts/try_scene.py",
+    "plugins/benchform/skills/benchform/scripts/reachy_live.py",
+    "plugins/benchform/skills/benchform/assets/src/reachy.js",
     "plugins/benchform/skills/benchform/assets/studio.js",
     "plugins/benchform/skills/benchform/scripts/geospec.py",
     "plugins/benchform/skills/benchform/scripts/mcp_server.py",
+    "plugins/benchform/skills/benchform/scripts/pcb_bridge.py",
+    "plugins/benchform/skills/benchform/scripts/pcb_worker.mjs",
     "plugins/benchform/skills/benchform/scripts/studio.py",
 ]
 
-IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
+IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", "node_modules", ".benchform", ".venv"}
+IGNORE_SUFFIXES = (".pyc", ".map", ".tmp")
 
 
 def main() -> None:
@@ -45,7 +54,9 @@ def main() -> None:
 
     files: list[Path] = []
     for path in sorted(PLUGIN_DIR.rglob("*")):
-        if any(part in IGNORE_NAMES or part.endswith(".pyc") for part in path.parts):
+        if any(part in IGNORE_NAMES for part in path.parts):
+            continue
+        if path.name.endswith(IGNORE_SUFFIXES):
             continue
         if path.is_file():
             files.append(path)
@@ -57,8 +68,10 @@ def main() -> None:
             zf.write(file_path, arcname.as_posix())
     tmp_zip.replace(OUT_ZIP)
 
-    size_kb = OUT_ZIP.stat().st_size / 1024
-    print(f"Packaged Benchform v{version} -> {OUT_ZIP.relative_to(ROOT)} ({len(files)} files, {size_kb:.1f} KB)")
+    size_bytes = OUT_ZIP.stat().st_size
+    if size_bytes >= MAX_ZIP_BYTES:
+        raise SystemExit(f"Plugin zip exceeded 1 MB uv-only limit: {size_bytes} bytes")
+    print(f"Packaged Benchform v{version} -> {OUT_ZIP.relative_to(ROOT)} ({len(files)} files, {size_bytes / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

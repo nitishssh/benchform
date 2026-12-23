@@ -1,44 +1,97 @@
-# Benchform 0.7.0
+# Benchform 0.8.4
 
-In a new Codex chat, try “Use $benchform to create an editable two-piece enclosure for a 65 × 30 × 15 mm controller. Open the studio.” Codex writes a local CadQuery model. The browser studio edits dimensions, displays the assembly and exports parts. Chat remains in Codex.
+In Claude Code or Codex, try: *"Use Benchform to create an editable two-piece enclosure for a 52 × 28 mm ESP32 carrier PCB, verify clearances and keep-outs, and open the studio."* Your agent writes local plain-text CAD (`model.py`), optional PCB (`pcb/carrier.tsx`), and `rig.json` files while the browser studio edits dimensions, inspects 2D/3D boards, runs GeoSpec and swept-pose checks, previews 3D print slicing, and exports STEP/3MF/STL/Gerbers.
 
-This folder is the registered local marketplace for both Claude Code and Codex. Keep it in place. On another computer with Claude Code (or Codex) and uv, run these commands inside the unzipped Benchform folder.
+## Prerequisites & Installation
+
+Install **[uv](https://docs.astral.sh/uv/getting-started/installation/)** first (handles Python 3.12 and all CAD/MuJoCo packages automatically on first run).
+
+### macOS / Linux (`bash` / `zsh`)
+
+```bash
+# Inside the unzipped Benchform folder:
+# Claude Code plugin
+claude plugin marketplace add "$(pwd)"
+claude plugin install benchform@benchform-local
+
+# Codex plugin
+codex plugin marketplace add "$(pwd)"
+codex plugin add benchform@benchform-local
+
+# Or register the standalone MCP server directly in Claude Code:
+claude mcp add benchform -- uv run --python 3.12 "$(pwd)/plugins/benchform/skills/benchform/scripts/mcp_server.py"
+
+# Launch the interactive demo directly:
+uv run --python 3.12 ./plugins/benchform/skills/benchform/scripts/studio.py ./Bridge --demo
+```
+
+### Windows (`PowerShell`)
 
 ```powershell
-# Claude Code
+# Inside the unzipped Benchform folder:
+# Claude Code plugin
 claude plugin marketplace add (Resolve-Path .).Path
 claude plugin install benchform@benchform-local
 
-# Codex
+# Codex plugin
 codex plugin marketplace add (Resolve-Path .).Path
 codex plugin add benchform@benchform-local
 
-# Launch demo directly
+# Or register the standalone MCP server directly in Claude Code:
+claude mcp add benchform -- uv run --python 3.12 "$((Resolve-Path .).Path)\plugins\benchform\skills\benchform\scripts\mcp_server.py"
+
+# Launch the interactive demo directly:
 uv run --python 3.12 .\plugins\benchform\skills\benchform\scripts\studio.py .\Bridge --demo
 ```
 
-The last command opens the example and creates the project if missing. Use Ctrl+C in the launching console to stop the server. Python dependencies download on first use. Run only trusted model.py files, as they execute locally. The server listens on loopback. Treat its address as private.
+### Optional: Local `tscircuit` PCB Sidecar Runtime
+
+Benchform's plugin zip stays `uv`-only (`< 1 MB`, zero `node_modules`). To compile `pcb/*.tsx` boards with `verify_pcb` or `--verify-pcb` (generating `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`), install Node.js >= 20 and run this one-time command:
+
+```bash
+npm install --prefix ~/.benchform/pcb-runtime @tscircuit/core@0.0.2559 circuit-json-to-gerber@0.0.132 circuit-json-to-gltf@0.0.169 circuit-to-svg@0.0.481 esbuild@0.25.10
+```
+
+> Add `.benchform/` to your hardware project's `.gitignore` so compiled PCB build artifacts are not committed unless you explicitly want to share them.
+
+Use `Ctrl+C` in the launching console to stop the server. Run only trusted `model.py` and `pcb/*.tsx` files, as they execute locally. The server binds strictly to loopback (`127.0.0.1`).
 
 ## Studio
 
-Use the four-corner button beside Share to enter full screen. Press Esc to return. The board adjusts to the available space when you resize the window, change display scaling or open a panel.
+Use the four-corner button beside Share to enter full screen. Press `Esc` to close an open modal/panel or clear selection.
 
-- Editor opens the assembly. Drag to orbit, scroll to zoom and right-drag to pan. Choose the cube for Home, Fit and saved camera views. Click Top, Front or Right on the cube. Camera bookmarks and comments are local to the open tab.
-- Open Parts to inspect sizes, isolate a part and adjust the joint. Hover a row to hide its part. Edit by hand opens the numeric dimensions in mm. Apply dimensions creates a parameter revision. Open the version at the top right to restore a previous set. History does not snapshot Python code. When `model.py` changes on disk, the Reload button in the header highlights so you can re-evaluate the model without restarting the server.
-- The shield button in the header shows the design checks for the current version in every view. Select it, or press C in Editor, to see overlaps, gaps, walls, keep-out zones and overall size. Select an issue to highlight its parts and mark a thin wall or keep-out zone on the model. Limits come from `rig.json`, or defaults when there is none.
-- Use F to fit, 4 for Home, M to measure two mesh points, E to explode, X for a section, T for display options and P for Parts. Measurements in exploded view include the visual offsets. Select the percentage or drag the slider to change part separation. Section allows axis, position and direction changes. Reset returns the assembly to its initial display.
-- Try it opens a 3D workbench. Choose Room, Desk, Close-up or Top. Add --workshop to open Try it directly. A project with a local motion.bin study also offers recorded poses in the model selector. In that mode, Motion opens pose presets, motor readouts and an accessory toggle. The separate Reachy study is supplied outside this plugin. Rotate controls the camera, accessories, lamp and joint. Run sweep plays the MuJoCo trajectory. Pause and resume keep the current position. The tabletop, mat and tools scale with the model and serve as scenery only. They are excluded from exports and physics. Use Editor for measurement. The demo uses assumed properties and one ideal world-Z hinge. It does not simulate cables, contact, stress or real hardware.
-- Build it offers three interactive 3D views: **Print bed** (textured PEI plate with selectable printer profiles — Bambu Lab A1/P1S/X1C, A1 mini, Prusa MK4S, Voron 2.4 350 — plus live mesh-sliced layer-by-layer printing simulation, Z-hops, molten filament trail, and material/time estimates), **Assembly** (step-by-step animated seating with insertion guides and lock-in rings), and **Parts** (role-grouped explorer for Print, Buy, and Reference components). Share and Download export STEP (all parts), 3MF plate (packed for the selected printer), per-part STLs, or the full build ZIP. Exports use the last applied parameter revision and the assembled pose. Check bed size, orientation and slicing settings before printing. No printer commands are sent.
-- Ask Codex and Change prepare a request with the selected part and revision for you to paste into Codex. Nothing is sent to an external service.
+- **Editor** opens the assembly. Drag to orbit, scroll to zoom, and right-drag to pan. Choose the cube for Home, Fit, and saved camera views.
+- **Parts (`P`)** inspects sizes, isolates parts, and adjusts joints. **Edit by hand** updates numeric dimensions in mm and appends a revision snapshot (`v1`, `v2`, …). When `model.py`, `rig.json`, or `.benchform/pcb-facts.json` changes on disk, the **Reload** button highlights so you can re-evaluate live without restarting the server.
+- **Checks (`C`)** in the header shows exact OCCT B-Rep GeoSpec status (`Passed`, `N issues`, or amber warnings for stale PCB facts). Select an issue to highlight parts, jump to a swept-joint clash pose, toggle persistent 3D overlays (thin-wall pins, keep-out boxes), or copy a ready-to-paste fix prompt for your coding agent.
+- **PCB (`B`)** appears automatically on projects with PCB facts or `rig.json` board definitions. View the ECAD-agnostic 2D mechanical outline + mounting holes + keep-outs, toggle the compiled `pcb.svg` copper view, open the **Expand 2D** zoomable modal, or toggle the 3D `pcb.glb` board mesh inside the enclosure (auto X-raying housing shells and hiding placeholder `pcb_board` blocks).
+- **Try it** opens a 3D workbench with multi-joint FK sliders (`°` for hinges, `mm` for slides), MuJoCo dynamics playback, and optional local `motion.bin` pose replays. Add `--workshop` to launch directly into Try it.
+- **Build it** offers **Print bed** (textured PEI plate, printer profiles including custom `print.bedMm`, async `GET /slice` telemetry via external OrcaSlicer CLI or analytical fallback, and layer-by-layer printing simulation), **Assembly** (step-by-step animated seating), and **Parts** (Print / Buy / Reference explorer). Export STEP, 3MF, per-part STLs, or the full build ZIP.
 
-## Verification
+## CLI Flags
 
-The demo passed a browser edit from 11 to 12 mm, page reload, restore to 11 mm and rejection of an excessive clip opening. The exported STEP reopened with four solids. Both STLs were closed and their volumes differed from the corresponding CAD volumes by less than 0.05%. The 3MF reopened with two printable meshes within the bed. The simulated hinge reached both requested limits and returned to zero. These checks apply to the supplied demo only.
+`studio.py <project>` supports:
+- `--demo` — initialize and open the Twin Cable Bridge demo
+- `--workshop` — launch directly into **Try it**
+- `--geospec` — print exact GeoSpec JSON report to stdout and exit (`0` pass / `1` fail)
+- `--verify-pcb` — compile `pcb/*.tsx` via the isolated Node sidecar, write `.benchform/pcb-facts.json`, print JSON, and exit
+- `--printer <id>` — set default printer profile (`bambu_a1`, `bambu_a1_mini`, `prusa_mk4`, `voron_350`)
+- `--export <out.zip>` — export STEP + 3MF + STLs + `build.json` headlessly
+- `--port <N>` / `--no-browser` — pin loopback port / suppress browser launch
 
-## Developer notes
+## Developer Notes
 
-The skill contains the model API, `rig.json` manifest format, and MCP verification loop (`build_cad`, `check_geospec`, `slice_plate`, `capture_views`, `get_rig` via `scripts/mcp_server.py`). The browser source is `assets/source.js`. From the Benchform workspace root, run `npm run build` (or `npm run watch`) to rebuild `assets/studio.js`, `npm run pack` to rebuild `outputs/Benchform-plugin.zip`, `npm run test` for backend/export tests, `npm run test:mcp` for live stdio MCP tests, and `npm run test:ui` for Playwright UI checks. Retain `THREE-LICENSE.txt`. The Python backend declares its dependencies inline and supports `--geospec` and `--port` in addition to `--demo`, `--workshop`, `--export`, and `--no-browser`. No Claude runtime is required.
+The modular Studio frontend lives in `assets/src/{state,joints,pcb,checks,workshop,printer,main}.js` and bundles to `assets/studio.js` via `npm run build` (`npm run watch` for live rebuilds). Run `npm run check` and `npm run test:ui` from the Benchform workspace root to execute the full backend, GeoSpec, PCB, MCP, packaging, and Playwright verification suites. Retain `THREE-LICENSE.txt`.
 
+## Try it on the workbench
 
+Open **Try it** or launch with `--workshop`. The camera starts at the desk. Click **Close-up** to inspect a mechanism, **Top** to see a pivot or **Room** to explore the workshop. Drag empty space to orbit and scroll to zoom.
 
+- **Joint motion**. Drag a moving part or open **Motion** for precise hinge and slide controls. Direct manipulation sets a pose. Left, right and Home request a short MuJoCo drive from that pose. The selected joint has a force or torque limit and may fall short. Other joints try to hold their positions. **Run sweep** plays the full design trajectory. These drives exclude part contact. Use Design checks for geometric interference.
+- **Free body**. Choose this in the selector at the upper left. Designs without joints open here. Lift an object and release it, or use Push and Drop. The desktop is the contact surface. One convex envelope represents the assembled design at its original pose, including any reference geometry. Props have no collision shapes. The default density is 650 kg/m³. Holes, independent parts, flexible elements and breakage are outside this approximation.
+- **Live Revision J**. When the separate Reachy-Workshop project contains reachy.json and motion.bin, Try it opens in Live. Drag the head or body. Use Motion for individual drives and cable settings. A mesh or cable collision stops the move. Cable loads and servo response are modeled estimates. See that project's Workshop.md. The generic plugin archive excludes robot data.
+- **Recorded study**. Select Replay for saved data. For a local Reachy study, drag the robot horizontally to scrub its recorded path. Open Motion for key poses, motor readouts, looping and cable visibility. Cutaway exposes internal components. Measure pauses playback. The robot is a CAD replay with no physical motor connection.
+- **Playback**. Drag the time slider to review the last trajectory. Choose 0.25× to 2× speed. Space toggles playback with focus on the canvas. Use the arrow keys to move, M for sound effects and R to restart in the same view. The pose is temporary and does not change saved dimensions or exported geometry.
 
+The browser interpolates the local solver's 50 Hz samples. Each drive starts from rest. A free release uses estimated pointer velocity. The local server accepts a pose and revision on `POST try`, verifies the current revision, and runs a bounded simulation with separate state for each request. These visual checks do not establish load capacity or physical fit.
+
+Benchform uses [Geist Sans](https://vercel.com/font) from Vercel, bundled offline with the Latin variable webfont from @fontsource-variable/geist 5.3.1. The font is bundled under the SIL Open Font License 1.1. See assets/GEIST-LICENSE.txt.

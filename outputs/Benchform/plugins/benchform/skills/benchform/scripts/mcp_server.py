@@ -10,7 +10,7 @@
 #   "playwright>=1.49.0",
 # ]
 # ///
-"""Benchform Model Context Protocol (MCP) server for closed-loop hardware design & verification."""
+"""Benchform Model Context Protocol (MCP) server for closed-loop electromechanical design & verification."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import json
 import secrets
 import sys
 import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -33,29 +35,63 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import geospec as gs
+import pcb_bridge
 import studio
+
+SESSION_CACHE_MAX = 4
+_SESSION_CACHE: OrderedDict[Path, studio.ModelSession] = OrderedDict()
+_SESSION_CACHE_LOCK = threading.Lock()
 
 mcp = MCPServer(
     "benchform",
     instructions=(
-        "Benchform hardware CAD & manufacturing verification server. "
-        "Use build_cad to compile parametric CadQuery models and run B-Rep GeoSpec checks, "
-        "check_geospec for interference/clearance/PCB keep-out verification, "
+        "Benchform electromechanical CAD & manufacturing verification server. "
+        "Use verify_pcb to compile /pcb/*.tsx boards via optional tscircuit sidecar into .benchform/pcb-facts.json, "
+        "get_rig to read a project's rig.json manifest overlaid with PCB facts, "
+        "build_cad to compile parametric CadQuery models and run B-Rep + swept-pose GeoSpec checks, "
+        "check_geospec for interference/clearance/thin-wall/swept-joint/PCB keep-out verification, "
         "slice_plate for 3D-print bed packing and OrcaSlicer/analytical telemetry, "
-        "capture_views to inspect rendered multi-angle PNG screenshots paired with numeric geometry telemetry, "
-        "and get_rig to read a project's rig.json manifest."
+        "and capture_views to inspect rendered multi-angle PNG screenshots paired with numeric geometry telemetry."
     ),
 )
 
 
-def _eval_project(project: str, params: dict[str, Any] | None = None) -> tuple[studio.ModelSession, tuple[Any, Any, Any]]:
-    session = studio.ModelSession(Path(project))
+def _get_session(project: str, *, eager_eval: bool = True) -> studio.ModelSession:
+    """Fetch a bounded LRU-cached ModelSession, auto-reloading when watched files change on disk."""
+    root = Path(project).resolve()
+    with _SESSION_CACHE_LOCK:
+        session = _SESSION_CACHE.get(root)
+        if session is not None:
+            _SESSION_CACHE.move_to_end(root)
+            if session.model_changed():
+                session.reload_model()
+            elif eager_eval:
+                session.ensure_result()
+            return session
+
+        session = studio.ModelSession(root, eager_eval=eager_eval)
+        _SESSION_CACHE[root] = session
+        _SESSION_CACHE.move_to_end(root)
+        while len(_SESSION_CACHE) > SESSION_CACHE_MAX:
+            _evicted_key, evicted = _SESSION_CACHE.popitem(last=False)
+            del evicted
+        return session
+
+
+def _eval_project(
+    project: str,
+    params: dict[str, Any] | None = None,
+) -> tuple[studio.ModelSession, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
+    """Evaluate a project without double-evaluating default params when custom params are supplied."""
     if params is not None:
-        merged = dict(session.versions[-1])
-        merged.update(params)
-        result = studio.evaluate(session.module, merged)
+        session = _get_session(project, eager_eval=False)
+        with session._lock:
+            merged = dict(session.versions[-1])
+            merged.update(params)
+            result = studio.evaluate(session.module, merged)
         return session, result
-    return session, session.result
+    session = _get_session(project, eager_eval=True)
+    return session, session.ensure_result()
 
 
 def _compact_parts(scene: dict[str, Any]) -> list[dict[str, Any]]:
@@ -65,9 +101,46 @@ def _compact_parts(scene: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _motion_summary(scene: dict[str, Any]) -> dict[str, Any] | None:
+    motion = scene.get("motion")
+    if not motion or not motion.get("qpos"):
+        return None
+    joint_ids = motion.get("joints") or []
+    qpos = motion["qpos"]
+    per_joint: dict[str, dict[str, float]] = {}
+    for idx, jid in enumerate(joint_ids):
+        col = [frame[idx] for frame in qpos if idx < len(frame)]
+        if col:
+            per_joint[jid] = {"min": min(col), "max": max(col), "final": col[-1]}
+    return {"samples": len(qpos), "fps": motion.get("fps", 50), "joints": per_joint}
+
+
+@mcp.tool()
+def verify_pcb(
+    project: str,
+    entry: str | None = None,
+    generate_gerbers: bool = True,
+    generate_glb: bool = True,
+    timeout_sec: int = 60,
+) -> str:
+    """Compile a project's tscircuit TSX PCB via optional Node sidecar into .benchform/pcb-facts.json, Gerbers, SVG, and 3D GLB."""
+    root = Path(project).resolve()
+    rig = gs.load_rig(root)
+    report = pcb_bridge.verify_pcb_project(
+        root,
+        entry=entry,
+        generate_gerbers=generate_gerbers,
+        generate_glb=generate_glb,
+        timeout_sec=timeout_sec,
+        rig=rig,
+    )
+    return json.dumps(report, indent=2, allow_nan=False)
+
+
 @mcp.tool()
 def get_rig(project: str) -> str:
-    """Read a Benchform project's rig.json manifest (merged with defaults) and resolved CAD entry."""
+    """Read a Benchform project's rig.json manifest (overlaid with .benchform/pcb-facts.json) and resolved CAD entry."""
+    started = time.perf_counter()
     root = Path(project).resolve()
     rig = gs.load_rig(root)
     model_path = gs.resolve_model_path(root, rig)
@@ -77,10 +150,16 @@ def get_rig(project: str) -> str:
         "modelExists": model_path.is_file(),
         "rig": {k: v for k, v in rig.items() if not k.startswith("_")},
         "hasRigFile": bool(rig.get("_hasRigFile")),
+        "pcbFactsPresent": bool(rig.get("_pcbFactsPresent")),
+        "pcbFactsStale": bool(rig.get("_pcbFactsStale")),
+        "pcbFactsWarning": rig.get("_pcbFactsWarning"),
+        "pcbPlacementWarning": rig.get("_pcbPlacementWarning"),
+        "pcbFactsError": rig.get("_pcbFactsError"),
         "availablePrinters": list(gs.PRINTER_PROFILES.values()),
         "availableMaterials": list(gs.MATERIALS.values()),
+        "durationMs": round((time.perf_counter() - started) * 1000, 1),
     }
-    return json.dumps(payload, indent=2)
+    return json.dumps(payload, indent=2, allow_nan=False)
 
 
 @mcp.tool()
@@ -90,17 +169,20 @@ def build_cad(
     run_geospec: bool = True,
     export_zip: str | None = None,
     printer: str | None = None,
+    check_swept: bool | None = None,
 ) -> str:
-    """Compile a project's CadQuery model, run optional B-Rep GeoSpec checks, and optionally export a build ZIP."""
+    """Compile a project's CadQuery model, run optional B-Rep + swept-pose GeoSpec checks, and optionally export a build ZIP."""
+    started = time.perf_counter()
     session, result = _eval_project(project, params=params)
     scene, shapes, meshes = result
+    eff_rig = session.effective_rig(scene)
 
-    printer_id = printer or (session.rig.get("print") or {}).get("printer") or "bambu_a1"
-    if printer_id not in gs.PRINTER_PROFILES:
-        raise ValueError(f"Unknown printer profile: {printer_id!r}")
-    bed = tuple(float(v) for v in gs.PRINTER_PROFILES[printer_id]["bed"])
-
-    geospec_report = gs.run_geospec(scene, shapes, meshes, rig=session.rig, bed=bed) if run_geospec else None
+    _profile, bed = gs.resolve_bed_dims(eff_rig, printer=printer)
+    geospec_report = (
+        gs.run_geospec(scene, shapes, meshes, rig=eff_rig, bed=bed, check_swept=check_swept)
+        if run_geospec
+        else None
+    )
 
     exported_path = None
     if export_zip:
@@ -118,15 +200,21 @@ def build_cad(
         "params": scene["p"],
         "parts": _compact_parts(scene),
         "joint": scene.get("joint"),
+        "joints": scene.get("joints") or [],
         "trackSummary": (
             {"samples": len(track), "minDeg": min(track), "maxDeg": max(track), "finalDeg": track[-1]}
             if track
             else None
         ),
+        "motionSummary": _motion_summary(scene),
+        "pcbFactsPresent": bool(eff_rig.get("_pcbFactsPresent")),
+        "pcbFactsStale": bool(eff_rig.get("_pcbFactsStale")),
+        "pcbFactsWarning": eff_rig.get("_pcbFactsWarning"),
         "geospec": geospec_report,
         "exportedZip": exported_path,
+        "durationMs": round((time.perf_counter() - started) * 1000, 1),
     }
-    return json.dumps(payload, indent=2)
+    return json.dumps(payload, indent=2, allow_nan=False)
 
 
 @mcp.tool()
@@ -134,44 +222,51 @@ def check_geospec(
     project: str,
     params: dict[str, float] | None = None,
     printer: str | None = None,
+    check_swept: bool | None = None,
 ) -> str:
-    """Run deterministic B-Rep interference, pairwise clearance, wall thickness, PCB keep-out, overhang, and bounds checks."""
+    """Run deterministic B-Rep interference, pairwise clearance, thin-wall, swept-pose, PCB keep-out, overhang, and bounds checks."""
+    started = time.perf_counter()
     session, result = _eval_project(project, params=params)
     scene, shapes, meshes = result
-    printer_id = printer or (session.rig.get("print") or {}).get("printer") or "bambu_a1"
-    if printer_id not in gs.PRINTER_PROFILES:
-        raise ValueError(f"Unknown printer profile: {printer_id!r}")
-    bed = tuple(float(v) for v in gs.PRINTER_PROFILES[printer_id]["bed"])
-    report = gs.run_geospec(scene, shapes, meshes, rig=session.rig, bed=bed)
-    return json.dumps(report, indent=2)
+    eff_rig = session.effective_rig(scene)
+    _profile, bed = gs.resolve_bed_dims(eff_rig, printer=printer)
+    report = gs.run_geospec(scene, shapes, meshes, rig=eff_rig, bed=bed, check_swept=check_swept)
+    report["durationMs"] = round((time.perf_counter() - started) * 1000, 1)
+    return json.dumps(report, indent=2, allow_nan=False)
 
 
 @mcp.tool()
 def slice_plate(
     project: str,
+    params: dict[str, float] | None = None,
     printer: str | None = None,
     material: str | None = None,
     layer_height_mm: float | None = None,
     infill_pct: int | None = None,
     output_3mf: str | None = None,
+    use_orca: bool = True,
 ) -> str:
-    """Auto-arrange printable parts on a build plate, run OrcaSlicer CLI if installed, and return print telemetry."""
-    session, result = _eval_project(project)
+    """Auto-arrange printable parts on a build plate, optionally run OrcaSlicer CLI, and return print telemetry."""
+    started = time.perf_counter()
+    session, result = _eval_project(project, params=params)
     scene, shapes, meshes = result
+    eff_rig = session.effective_rig(scene)
     out_3mf = Path(output_3mf) if output_3mf else None
     report = gs.slice_plate_analysis(
         scene,
         shapes,
         meshes,
         studio.pack_plate,
-        rig=session.rig,
+        rig=eff_rig,
         printer=printer,
         material=material,
         layer_height_mm=layer_height_mm,
         infill_pct=infill_pct,
         output_3mf=out_3mf,
+        run_orca=use_orca,
     )
-    return json.dumps(report, indent=2)
+    report["durationMs"] = round((time.perf_counter() - started) * 1000, 1)
+    return json.dumps(report, indent=2, allow_nan=False)
 
 
 def _launch_chromium(pw: Any) -> Any:
@@ -182,7 +277,10 @@ def _launch_chromium(pw: Any) -> Any:
             return pw.chromium.launch(args=args, **kw)
         except Exception as exc:
             last_err = exc
-    raise RuntimeError(f"Could not launch Chromium/Chrome/Edge for view capture: {last_err}") from last_err
+    raise RuntimeError(
+        f"Could not launch Chromium/Chrome/Edge for view capture: {last_err}. "
+        "Fix: run 'uv run --python 3.12 --with playwright playwright install chromium' or install Chrome/Edge."
+    ) from last_err
 
 
 @mcp.tool()
@@ -197,13 +295,14 @@ def capture_views(
     """Render multi-angle PNG screenshots (iso, front, right, top, section, exploded, bed) paired with GeoSpec telemetry."""
     from playwright.sync_api import sync_playwright
 
+    started = time.perf_counter()
     requested = views or ["iso", "front", "top", "bed"]
     valid_views = {"iso", "front", "right", "top", "section", "exploded", "bed"}
     unknown = [v for v in requested if v not in valid_views]
     if unknown:
         raise ValueError(f"Unknown views: {unknown}. Valid views: {sorted(valid_views)}")
 
-    session = studio.ModelSession(Path(project))
+    session = _get_session(project, eager_eval=True)
     geospec_report = session.geospec_payload()
     out_folder = Path(output_dir).resolve() if output_dir else (session.root / ".benchform" / "views")
     out_folder.mkdir(parents=True, exist_ok=True)
@@ -230,7 +329,6 @@ def capture_views(
             page.wait_for_timeout(450)
 
             for view in requested:
-                # Reset cleanly to Editor before each non-bed view
                 if view == "bed":
                     page.locator("nav button").nth(2).click()
                     page.wait_for_selector("#bview-bed")
@@ -285,16 +383,18 @@ def capture_views(
 
     summary = {
         "project": str(session.root),
-        "title": session.result[0]["title"],
+        "title": session.ensure_result()[0]["title"],
         "views": saved,
         "geospecPassed": geospec_report["passed"],
         "geospecSummary": geospec_report["summary"],
         "geospecErrors": geospec_report["errors"],
         "boundsMm": geospec_report["boundsMm"],
         "interferences": geospec_report["interferences"],
+        "sweptInterferences": geospec_report.get("sweptInterferences") or [],
         "keepOutChecks": geospec_report["keepOutChecks"],
+        "durationMs": round((time.perf_counter() - started) * 1000, 1),
     }
-    return [types.TextContent(type="text", text=json.dumps(summary, indent=2)), *image_blocks]
+    return [types.TextContent(type="text", text=json.dumps(summary, indent=2, allow_nan=False)), *image_blocks]
 
 
 if __name__ == "__main__":

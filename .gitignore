@@ -8,3 +8,14 @@ __pycache__/
 work/*.log
 work/export-*
 work/checked.zip
+.gstack/
+.benchform/
+**/.benchform/
+
+# Local studies, screenshots, and distribution archives
+/work/
+/outputs/*.png
+/outputs/*.zip
+/outputs/*.lnk
+/outputs/Reachy-inventory.json
+/outputs/inspect_partdown.py

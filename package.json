@@ -1,6 +1,6 @@
 {
   "name": "benchform-workspace",
-  "version": "0.7.0",
+  "version": "0.8.4",
   "private": true,
   "description": "Development workspace, bundler, packager, and test runner for Benchform",
   "scripts": {
@@ -10,11 +10,18 @@
     "pack": "uv run --python 3.12 scripts/package_plugin.py",
     "test": "uv run --python 3.12 tests/test_studio.py",
     "test:geospec": "uv run --python 3.12 tests/test_geospec.py",
+    "test:pcb": "uv run --python 3.12 tests/test_pcb.py",
     "test:mcp": "uv run --python 3.12 tests/test_mcp.py",
+    "test:reachy": "uv run --python 3.12 tests/test_reachy.py",
+    "test:try": "uv run --python 3.12 tests/test_try.py",
     "test:ui": "uv run --python 3.12 tests/test_ui.py",
-    "check": "npm run build && npm run pack && npm run test && npm run test:geospec && npm run test:mcp"
+    "check": "npm run build && npm run pack && npm run test && npm run test:geospec && npm run test:pcb && npm run test:mcp"
   },
   "devDependencies": {
+    "@tscircuit/core": "0.0.2559",
+    "circuit-json-to-gerber": "0.0.132",
+    "circuit-json-to-gltf": "0.0.169",
+    "circuit-to-svg": "0.0.481",
     "esbuild": "0.25.10",
     "three": "0.180.0"
   }

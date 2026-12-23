@@ -24,6 +24,11 @@
   },
   "pcb": {
     "entry": "pcb/carrier.tsx",
+    "referencePartId": "pcb_board",
+    "placement": {
+      "originMm": [0.0, 0.0, 6.65],
+      "rotationDeg": [0.0, 0.0, 0.0]
+    },
     "boardOutlineMm": [52.0, 28.0],
     "thicknessMm": 1.6,
     "standoffHeightMm": 4.0,

@@ -51,6 +51,14 @@ assembly = [
 ]
 
 
+def pcb_placement(p: dict[str, float]) -> dict[str, list[float]]:
+    """Return dynamic world-space PCB placement so derived keep-outs track wall thickness edits."""
+    return {
+        "originMm": [0.0, 0.0, round(float(p["wall"]) + _STANDOFF_H + 0.25, 4)],
+        "rotationDeg": [0.0, 0.0, 0.0],
+    }
+
+
 def build(p: dict[str, float]):
     wall = p["wall"]
     clr = p["clearance"]

@@ -1,31 +1,58 @@
 ---
 name: benchform
-description: Create or revise parametric mechanical parts and assemblies in Benchform, open a local 3D editor with live reload, simulate a yaw hinge, preview 3D printer bed slicing and animated step-by-step assembly, or generate STEP, STL and 3MF manufacturing bundles.
+description: Create or revise parametric mechanical parts, multi-joint assemblies, and code-first tscircuit PCBs in Benchform; run rig.json GeoSpec B-Rep clearance, wall-thickness, keep-out, and swept-joint collision checks; verify PCBs (ERC/DRC/Gerbers/SVG/GLB) via verify_pcb; simulate multi-joint MuJoCo dynamics; preview 3D printer slicing and animated assembly; or export STEP, STL, and 3MF bundles.
 ---
 
-Resolve paths relative to this SKILL.md. Use `uv run --python 3.12 "<skill>/scripts/studio.py" "<project>"` to start the local editor and open the browser (add `--port <N>` to pin a loopback port, or `--no-browser` for headless runs). For an explicit demonstration add `--demo` with a new project directory. On Windows launch the interactive server with `Start-Process -WindowStyle Hidden`, quoted paths and redirected output to a unique work log. Verify the printed loopback URL and `/scene` relative to it. Report the URL and server PID. Stop only servers you started when asked. For a one-shot build use `--export "<new-file.zip>"` instead. First run may download Python packages. Do not run unreviewed model scripts.
+Resolve paths relative to this `SKILL.md`. Use `uv run --python 3.12 "<skill>/scripts/studio.py" "<project>"` to start the local 3D Studio (add `--port <N>`, `--printer <id>`, `--workshop`, or `--no-browser`). One-shot CLI modes: `--geospec`, `--verify-pcb`, `--export "<out.zip>"`. For a quick demo add `--demo` with a new project directory. On Windows launch background Studio servers with `Start-Process -WindowStyle Hidden`, quoted paths, and redirected output to a unique work log; verify the printed loopback URL and `/scene`, and report the URL and PID. Do not run untrusted `model.py` or `pcb/*.tsx` files.
 
-For a custom request, write a project-specific `model.py` in the user's project directory. Refer to `assets/model.py` as an API example. Use CadQuery in mm, **Z up**, and **front facing `-Y`** (the default isometric and Front camera views look from `-Y` toward `+Y`). Keep editable dimensions in `params` as `key: (label, default, minimum, maximum, step)`. Define `title`, `steps`, and `build(p)` returning tuples of unique lowercase key, label, CadQuery shape, `#rrggbb` hex color, and role `print`, `reference`, or `buy`. Optionally define `assembly` as a list of `{"title": str, "description": str, "parts": [part_id, ...]}` dictionaries to drive the animated step-by-step assembly sequence in **Build it → Assembly**. Use actual user geometry where supplied, including `cq.importers.importStep`. Preserve named parts and reject impossible dimensions.
+## Canonical Electromechanical Agent Loop (MCP)
 
-**CadQuery watertight geometry rules (important):** `studio.py` validates every part with `shape.tessellate(0.04, 0.12)` and requires `trimesh.Trimesh(...).is_volume == True`. Avoid OCCT `sphere()` poles and 360° `spline()` revolves, which can emit degenerate pole or seam edges that fail `is_watertight`. Instead prefer flat-capped `threePointArc` revolves, filleted cylinders (for domes/eyes/pills), filleted ellipses, boxes, and `loft(ruled=True)` on closed polygons. Avoid unioning coplanar faces at identical heights before filleting.
+Benchform exposes 6 stdio MCP tools (`scripts/mcp_server.py`, wired via `.mcp.json`):
+1. `get_rig(project)` — inspect `rig.json`, overlaid `.benchform/pcb-facts.json`, staleness warnings, and resolved `model.py` / `cad/model.py`.
+2. `verify_pcb(project, entry, generate_gerbers, generate_glb, timeout_sec)` — compile `pcb/*.tsx` via the isolated Node/`tscircuit` worker, run ERC/DRC, and write `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`.
+3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP.
+4. `check_geospec(project, params, printer, check_swept)` — run exact OCCT `BRepExtrema` clearances, interference volumes, wall thickness, PCB keep-out checks, swept-pose collisions, overhangs, and bounds.
+5. `slice_plate(project, params, printer, material, layer_height_mm, infill_pct, output_3mf, use_orca)` — pack printable parts, run external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or analytical fallback, and return filament/time/overhang/bed-fit telemetry.
+6. `capture_views(project, views, width, height, output_dir, include_images)` — render multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry.
 
-The export centers axis-aligned printable parts in rows with 5 mm bed margins and 6 mm gaps. Default bed size is 256 × 256 × 256 mm (`bambu_a1`); **Build it** also supports `bambu_a1_mini` (180 mm), `prusa_mk4` (250 × 210 × 220 mm), and `voron_350` (350 mm) via `?printer=<id>` on `plate.3mf`, `parts.zip`, and `download.zip`. Orient print parts Z up. STEP contains all components. Printable meshes exclude `reference` and `buy` components. The 3MF has geometry only.
+Typical closed-loop workflow for a PCB + enclosure or articulated mechanism:
+1. Author `rig.json` (and `pcb/carrier.tsx` if designing electronics). Add `.benchform/` to the project `.gitignore`.
+2. Call `verify_pcb(project)` — writes `.benchform/pcb-facts.json` (overlaid automatically into `RIG["pcb"]`).
+3. **Non-looping fallback rule:** If `verify_pcb` returns `NODE_NOT_FOUND` or `TSCIRCUIT_NOT_INSTALLED`, **do not retry in a loop**. Surface the exact `fix` command once to the user, and proceed with manual `rig.json` `pcb.boardOutlineMm`, `mountingHolesMm`, and `keepOutsMm` so CAD/GeoSpec work continues unblocked.
+4. Author `cad/model.py` (or `model.py`) consuming `RIG["pcb"]` (and optional `pcb_placement(p)` hook when board Z/origin depends on parametric wall/standoff height).
+5. Call `build_cad(project, run_geospec=True)`. Fix every overlap, tight clearance, thin wall, keep-out violation, or swept-joint clash until `passed == True`.
+6. Call `slice_plate(project, printer=...)` and adjust overhangs/bed-fit if needed.
+7. Call `capture_views(project, views=["iso", "front", "section", "bed"])` to visually verify the geometry alongside hard GeoSpec numbers.
+8. Export final STEP/3MF/STL bundle (`export_zip`) or launch `studio.py` for human inspection.
 
-Optionally define `joint` as in the example. The supported live physics simulation is a world-Z hinge at the origin with symmetric angular limits in degrees, inertia in kg·m², viscous damping in N·m·s/rad, and torque cap in N·m. This does not model contacts, loads on clips, or cable forces. Label assumptions. Do not claim physical fit.
+## Model API (`model.py` or `cad/model.py`)
 
-When revising, inspect `model.py` and `revisions.json` first. The last parameter entry overrides defaults. The UI appends a snapshot on Apply and on restoring an older set. After editing `model.py`, use the header **Reload** button (or `POST /reload`) to re-evaluate live without restarting the server; syntax or geometry errors roll back atomically to the last valid state, and parameter schema changes automatically back up `revisions.json` to `revisions.bak.json` and reset to new defaults. The studio header shows the same GeoSpec result for the loaded version; the Checks panel lists each issue. Verify the bundle by reimport and report untested dimensions. Never start a printer from this workflow.
+Refer to `assets/model.py` for an API example. Use CadQuery in mm, **Z up**, and **front facing `-Y`**.
+- Define `title`, `steps`, `params` (`key: (label, default, min, max, step)`), and `build(p)` returning `(id, label, shape, "#rrggbb", role)` tuples where `role` is `"print"`, `"reference"`, or `"buy"`.
+- Optional `assembly`: list of `{"title": str, "description": str, "parts": [part_id, ...]}` for **Build it -> Assembly**.
+- Optional `pcb_placement(p)`: returns `{"originMm": [x, y, z], "rotationDeg": [rx, ry, rz]}` so `rig.json` PCB facts and keep-outs track parametric standoff/wall dimensions dynamically.
+- Optional `joints`: list of articulated hinge (`"hinge"`, degrees) or linear slide (`"slide"`, mm) joints (mutually exclusive with legacy single `joint` dict). Only 3 keys are required (`id`, `parts`, `limits`); optional keys are `name`, `parent`, `type`, `pivotMm`, `axis`, `initial`, `damping`, `torque`:
 
-For workshop requests add `--workshop` to launch **Try it**, or append `#workshop` to the local URL. Projects with a compatible `motion.bin` include a separate pose replay (smoothly interpolated at display refresh rate). Keep replay data local to its project, distinguish recorded CAD transforms from live physics, and never use them as servo commands.
+```python
+joints = [
+    {"id": "shoulder", "parts": ["arm"], "pivotMm": [0, 0, 20], "axis": [0, 0, 1], "limits": [-60, 60]},
+    {"id": "wrist", "parent": "shoulder", "type": "slide", "parts": ["tip"], "axis": [1, 0, 0], "limits": [0, 15]},
+]
+```
 
-## MCP Verification Loop & `rig.json` (v0.7.0)
+GeoSpec sweeps multi-joint assemblies across pose samples (`checkSweptJoints`, default `true`) using exact OCCT booleans and ignores intra-chain ancestor/descendant pairs.
 
-Benchform bundles a local stdio MCP server (`scripts/mcp_server.py`, wired via `.mcp.json`) for autonomous closed-loop hardware design:
-- `get_rig(project)` — reads `rig.json` (PCB outline, mounting holes, keep-out zones, printer & GeoSpec rules) and resolves `model.py` or `cad/model.py`.
-- `build_cad(project, params, run_geospec, export_zip, printer)` — compiles CadQuery geometry, runs exact B-Rep GeoSpec interference/clearance/keep-out checks, and optionally exports a build ZIP.
-- `check_geospec(project, params, printer)` — runs exact OCCT `BRepExtrema` pairwise clearances, interference volumes, wall thickness, PCB keep-out checks, overhang %, and bounds checks (also available via `studio.py <project> --geospec` and `GET /geospec`).
-- `slice_plate(project, printer, material, layer_height_mm, infill_pct, output_3mf)` — packs the build plate, invokes an external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or Benchform's deterministic analytical slicer, and returns print time, filament weight/length, layers, and overhang warnings.
-- `capture_views(project, views, width, height)` — renders multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry to prevent visual misreads.
+**CadQuery watertight geometry rules (important):** Every part is tessellated with `shape.tessellate(0.04, 0.12)` and must satisfy `trimesh.Trimesh(...).is_volume == True`. Avoid OCCT `sphere()` poles and 360° `spline()` revolves; prefer flat-capped `threePointArc` revolves, filleted cylinders/ellipses, boxes, and `loft(ruled=True)`. Avoid unioning coplanar faces at identical heights before filleting.
 
-GeoSpec `passed` is false when parts overlap, a gap is below `minClearanceMm`, a printable wall is below `minWallMm`, a keep-out is entered, bounds are exceeded, or any check could not be completed (see `errors`; never treat these as a pass). Touching parts are reported as `contact` and allowed. Overhangs are warnings only. List intentional overlaps or tight fits in `geospec.ignorePairs`. Wall thickness is sampled over the surface and confirmed on the B-Rep, so report it as checked, not proven.
+## `rig.json` & GeoSpec Rules
 
-When a project contains `rig.json`, `studio.py` injects `RIG` as a global in `model.py` (or `cad/model.py`) so enclosures can reference `RIG["pcb"]["boardOutlineMm"]`, `mountingHolesMm`, and `keepOutsMm` directly.
+When `rig.json` exists, `studio.py` injects `RIG` as a global in `model.py` (with `.benchform/pcb-facts.json` overlaid via `pcb.placement` when present, plus union-merged manual `keepOutsMm`). Specify `pcb.referencePartId` (e.g. `"pcb_board"`) so Studio automatically hides the placeholder CAD PCB block whenever the real 3D `pcb.glb` is toggled on. Custom build plates can be set via `print.bedMm: [x, y, z]`.
+
+GeoSpec `passed` is `false` when parts overlap, a gap is below `minClearanceMm`, a printable wall is below `minWallMm`, a keep-out is entered, a swept joint pose collides, bounds are exceeded, `.benchform/pcb-facts.json` is corrupt, or any check raises an error (never treat `errors` as a pass). List intentional overlaps or tight fits in `geospec.ignorePairs`. Never start a physical printer from this workflow.
+
+## Try it
+
+Use `--workshop` to open the interactive scene. Distinguish hand-set joint poses, torque-limited MuJoCo drives without part contact, single-envelope free-body drops against the desktop and local `motion.bin` playback. These modes never command hardware. See Getting-started.md for controls and assumptions.
+
+
+For Revision J projects with reachy.json and motion.bin, Live uses a separate closed-chain solver with FCL contact and assumed tension-only cable springs. Launch with --workshop. Replay uses recorded samples. Distinguish simulated angles and estimated cable loads from physical measurements. See the project Workshop.md.

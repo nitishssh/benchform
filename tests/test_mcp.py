@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["mcp>=1.6.0"]
+# dependencies = ["mcp>=1.6.0","cadquery==2.6.1","trimesh==4.9.0","mujoco==3.3.7","networkx==3.5","lxml==6.0.2"]
 # ///
 """End-to-end stdio MCP client tests for Benchform's MCP server (build_cad, check_geospec, slice_plate, capture_views, get_rig)."""
 
@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
+import shutil
+import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parent.parent
-MCP_SCRIPT = (
+SCRIPTS_DIR = (
     ROOT
     / "outputs"
     / "Benchform"
@@ -24,8 +29,8 @@ MCP_SCRIPT = (
     / "skills"
     / "benchform"
     / "scripts"
-    / "mcp_server.py"
 )
+MCP_SCRIPT = SCRIPTS_DIR / "mcp_server.py"
 ESP32_PROJECT = ROOT / "outputs" / "ESP32-Enclosure"
 
 TIGHT_MODEL = """
@@ -51,17 +56,44 @@ async def run_tests() -> None:
         command="uv",
         args=["run", "--python", "3.12", str(MCP_SCRIPT)],
         cwd=str(ROOT),
+        env={**os.environ, "BENCHFORM_OFFLINE": "1"},
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
 
-            # 1. Verify expected MCP tool catalog
+            # 1. Verify expected MCP tool catalog (including v0.8.0 verify_pcb)
             tools_resp = await session.list_tools()
             tool_names = {t.name for t in tools_resp.tools}
-            expected = {"get_rig", "build_cad", "check_geospec", "slice_plate", "capture_views"}
+            expected = {"get_rig", "build_cad", "check_geospec", "slice_plate", "capture_views", "verify_pcb"}
             assert expected <= tool_names, f"Missing tools: {expected - tool_names}"
+            # Validate the agent-facing examples against the server's live input schemas.
+            skill = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf8")
+            examples = dict(re.findall(r"^\d+\. `(\w+)\(([^)]*)\)`", skill, re.MULTILINE))
+            assert set(examples) == expected, examples
+            for tool in tools_resp.tools:
+                if tool.name in examples:
+                    documented = {key.strip() for key in examples[tool.name].split(",")}
+                    actual = set(tool.inputSchema["properties"])
+                    assert documented == actual, (tool.name, documented ^ actual)
             print("TOOLS OK:", sorted(tool_names))
+
+            # 1b. verify_pcb on an isolated temp copy of ESP32-Enclosure (offline)
+            with tempfile.TemporaryDirectory() as pcb_td:
+                esp_copy = Path(pcb_td) / "esp32_mcp"
+                shutil.copytree(
+                    ESP32_PROJECT,
+                    esp_copy,
+                    ignore=shutil.ignore_patterns(".benchform", "__pycache__", "revisions.json"),
+                )
+                pcb_res = await session.call_tool("verify_pcb", {"project": str(esp_copy)})
+                pcb_data = json.loads(_first_text(pcb_res))
+                assert pcb_data["passed"] is True, pcb_data
+                assert pcb_data.get("ercErrors") == []
+                assert pcb_data.get("drcErrors") == []
+                assert pcb_data.get("gerberFileCount", 0) > 0
+                assert (esp_copy / ".benchform" / "pcb-facts.json").is_file()
+                print("VERIFY_PCB MCP OK:", pcb_data.get("gerberFileCount"), "gerbers")
 
             # 2. get_rig on ESP32-Enclosure
             rig_res = await session.call_tool("get_rig", {"project": str(ESP32_PROJECT)})
@@ -168,5 +200,55 @@ async def run_tests() -> None:
     print("MCP ALL PASS")
 
 
+def run_cache_and_lazy_eval_unit_tests() -> None:
+    """In-process check: bounded LRU (max=4), zero double-eval on cold params, and mtime invalidation."""
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    import mcp_server
+    import studio
+
+    with mcp_server._SESSION_CACHE_LOCK:
+        mcp_server._SESSION_CACHE.clear()
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        projects: list[Path] = []
+        for idx in range(5):
+            pdir = root / f"proj_{idx}"
+            pdir.mkdir()
+            (pdir / "model.py").write_text(TIGHT_MODEL, encoding="utf8")
+            projects.append(pdir)
+
+        # 1. Cold build_cad with params override must invoke studio.evaluate exactly ONCE (no eager double-eval)
+        with mock.patch.object(studio, "evaluate", wraps=studio.evaluate) as spy:
+            res = json.loads(mcp_server.build_cad(str(projects[0]), params={"gap": 0.4}, run_geospec=False))
+            assert res["passed"] is True
+            assert spy.call_count == 1, f"Expected 1 evaluate() call on cold params, got {spy.call_count}"
+
+        # 2. Subsequent default-params call lazily evaluates defaults cleanly
+        res2 = json.loads(mcp_server.build_cad(str(projects[0]), run_geospec=False))
+        assert res2["passed"] is True
+
+        # 3. Loading 5 distinct projects evicts the oldest so cache never exceeds SESSION_CACHE_MAX (4)
+        for pdir in projects[1:]:
+            mcp_server.build_cad(str(pdir), params={"gap": 0.4}, run_geospec=False)
+        with mcp_server._SESSION_CACHE_LOCK:
+            assert len(mcp_server._SESSION_CACHE) <= mcp_server.SESSION_CACHE_MAX
+            assert projects[0].resolve() not in mcp_server._SESSION_CACHE
+
+        # 4. Writing .benchform/pcb-facts.json invalidates the cached session mtime signature
+        target = projects[-1]
+        key = target.resolve()
+        with mcp_server._SESSION_CACHE_LOCK:
+            old_sig = mcp_server._SESSION_CACHE[key]._model_sig
+        bf = target / ".benchform"
+        bf.mkdir(exist_ok=True)
+        (bf / "pcb-facts.json").write_text(json.dumps({"schemaVersion": "1.0"}), encoding="utf8")
+        reloaded = mcp_server._get_session(str(target))
+        assert reloaded._model_sig != old_sig, "Session cache signature did not invalidate on pcb-facts.json change"
+    print("MCP CACHE + ZERO DOUBLE-EVAL OK")
+
+
 if __name__ == "__main__":
+    os.environ.setdefault("BENCHFORM_OFFLINE", "1")
+    run_cache_and_lazy_eval_unit_tests()
     asyncio.run(run_tests())
