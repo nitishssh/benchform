@@ -1,15 +1,16 @@
 {
   "name": "benchform-workspace",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
-  "description": "Development workspace, bundler, and test runner for Benchform",
+  "description": "Development workspace, bundler, packager, and test runner for Benchform",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:dev": "node scripts/build.mjs --dev",
     "watch": "node scripts/build.mjs --watch",
+    "pack": "uv run --python 3.12 scripts/package_plugin.py",
     "test": "uv run --python 3.12 tests/test_studio.py",
     "test:ui": "uv run --python 3.12 tests/test_ui.py",
-    "check": "npm run build && npm run test"
+    "check": "npm run build && npm run pack && npm run test"
   },
   "devDependencies": {
     "esbuild": "0.25.10",

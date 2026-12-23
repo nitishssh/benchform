@@ -44,7 +44,7 @@ camera.up.set(0,0,1)
 const controls=new OrbitControls(camera,canvas),sun=new T.DirectionalLight(0xfff9f6,1.74)
 controls.enableDamping=true;controls.dampingFactor=.085
 sun.position.set(-2,-3,6);scene.add(group,marks,sun,new T.HemisphereLight(0xffffff,0xe4e4ee,1.84))
-const cut=new T.Plane(),ray=new T.Raycaster(),hidden=new Set(),expanded=new Set()
+const cut=new T.Plane(),ray=new T.Raycaster(),hidden=new Set(),expanded=new Set(),thumbCache=new Map()
 let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,explodeCurrent=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false,camTween=null,cameraReady=false,dampingTicks=0
 const invalidate=()=>pending=true
 controls.addEventListener('start',()=>{camTween=null;dampingTicks=48;invalidate()})
@@ -240,7 +240,7 @@ function refresh(){
  invalidate()
 }
 function draw(){
- dispose(group);reset();start=null;elapsed=0;angle=0
+ dispose(group);thumbCache.clear();reset();start=null;elapsed=0;angle=0
  for(const p of model.parts){
   const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(p.v,3));geo.setIndex(p.f)
   const flat=geo.toNonIndexed();flat.computeVertexNormals()
@@ -1171,20 +1171,17 @@ function buildAssemblySteps(){
  const prints=model.parts.filter(p=>p.role==='print')
  const buys=model.parts.filter(p=>p.role==='buy')
  const movers=model.parts.filter(p=>moving.has(p.id)&&p.role!=='print')
- const notesList=model.steps||[]
- let noteIdx=0
- if(refs.length)asmSteps.push({title:'Position '+refs.map(p=>p.name).join(' & '),note:notesList[noteIdx++]||'Place the base/reference fixture on a flat surface.',parts:refs.map(p=>p.id)})
- for(const p of prints){
-  asmSteps.push({title:'Install '+p.name,note:notesList[Math.min(noteIdx,notesList.length-1)]||'Align and seat '+p.name+' onto the mating posts.',parts:[p.id]})
- }
- if(prints.length)noteIdx++
+ if(refs.length)asmSteps.push({title:'Position '+refs.map(p=>p.name).join(' & '),note:'Place '+refs.map(p=>p.name).join(' and ')+' flat on the workbench and verify mounting dimensions.',parts:refs.map(p=>p.id)})
+ prints.forEach((p,idx)=>{
+  asmSteps.push({title:'Install '+p.name,note:idx===0?'Check printed fit on '+p.name+' first, then seat it cleanly onto its mating features.':'Align and seat '+p.name+' symmetrically opposite the previous part.',parts:[p.id]})
+ })
  for(const p of buys){
-  asmSteps.push({title:'Add '+p.name,note:'Install hardware component: '+p.name+'.',parts:[p.id]})
+  asmSteps.push({title:'Add '+p.name,note:'Install hardware component: '+p.name+' and check alignment.',parts:[p.id]})
  }
  if(movers.length){
-  asmSteps.push({title:'Seat '+movers.map(p=>p.name).join(' & '),note:notesList[Math.min(noteIdx,notesList.length-1)]||'Seat the moving component and verify smooth clearance.',parts:movers.map(p=>p.id)})
+  asmSteps.push({title:'Seat '+movers.map(p=>p.name).join(' & '),note:'Seat '+movers.map(p=>p.name).join(' and ')+' onto the pivot axis and confirm smooth rotation.',parts:movers.map(p=>p.id)})
  }
- asmSteps.push({title:'Complete assembly',note:notesList[notesList.length-1]||'Inspect all clearances and fasteners before use.',parts:[]})
+ asmSteps.push({title:'Complete assembly',note:(model.steps&&model.steps[model.steps.length-1])||'Verify full travel, cable slack, and clearances before use.',parts:[]})
 }
 function assemblyPartStates(){
  const map=new Map()
@@ -1394,11 +1391,14 @@ function dimensions(){
  click('undo',()=>{draft=null;panel()})
 }
 function thumb(ids,alpha=false){
+ const key=ids.join(',')+'|'+Number(alpha)+'|'+style+'|'+Number(edges)
+ const cached=thumbCache.get(key)
+ if(cached)return cached
  const shown=group.children.map(o=>o.visible),old=transparent,vis=[grid.visible,marks.visible,floor.visible,printerGroup.visible,asmGuideGroup.visible]
- const prevPos=group.children.map(o=>o.position.clone()),prevRot=group.children.map(o=>o.rotation.z)
+ const prevPos=group.children.map(o=>o.position.clone()),prevRot=group.children.map(o=>o.rotation.clone())
  transparent=alpha;grid.visible=marks.visible=floor.visible=printerGroup.visible=asmGuideGroup.visible=false
  group.children.forEach((o,i)=>{
-  o.visible=ids.includes(o.name);o.position.set(0,0,0);o.rotation.z=0
+  o.visible=ids.includes(o.name);o.position.set(0,0,0);o.rotation.set(0,0,0)
   o.material.transparent=alpha;o.material.opacity=alpha?.31:1;o.material.depthWrite=!alpha
   o.material.color.set(model.parts[i].color);o.material.emissive.set(0)
   o.children[0].visible=edges;o.traverse(c=>{c.material.clippingPlanes=[]})
@@ -1406,15 +1406,18 @@ function thumb(ids,alpha=false){
  const cam=camera.clone();cam.clearViewOffset();cam.left=-span*.82;cam.right=span*.82;cam.top=span*.82;cam.bottom=-span*.82;cam.zoom=1;cam.updateProjectionMatrix()
  const box=new T.Box3().setFromObject(group),at=box.getCenter(new T.Vector3())
  cam.position.copy(at).addScaledVector(new T.Vector3(.72,-1,.68),span*4);cam.lookAt(at)
- const out=document.createElement('canvas');out.width=224;out.height=180
- const target=new T.WebGLRenderTarget(224,180,{samples:2});target.texture.colorSpace=T.SRGBColorSpace
+ const tw=160,th=128
+ const out=document.createElement('canvas');out.width=tw;out.height=th
+ const target=new T.WebGLRenderTarget(tw,th);target.texture.colorSpace=T.SRGBColorSpace
  renderer.setRenderTarget(target);renderer.render(scene,cam)
- const bytes=new Uint8Array(224*180*4);renderer.readRenderTargetPixels(target,0,0,224,180,bytes);renderer.setRenderTarget(null);target.dispose()
- const ctx=out.getContext('2d'),img=ctx.createImageData(224,180)
- for(let j=0;j<180;j++)img.data.set(bytes.subarray(j*896,(j+1)*896),(179-j)*896)
+ const bytes=new Uint8Array(tw*th*4);renderer.readRenderTargetPixels(target,0,0,tw,th,bytes);renderer.setRenderTarget(null);target.dispose()
+ const ctx=out.getContext('2d'),img=ctx.createImageData(tw,th)
+ for(let j=0;j<th;j++)img.data.set(bytes.subarray(j*tw*4,(j+1)*tw*4),(th-1-j)*tw*4)
  ctx.putImageData(img,0,0);transparent=old;[grid.visible,marks.visible,floor.visible,printerGroup.visible,asmGuideGroup.visible]=vis
- group.children.forEach((o,i)=>{o.visible=shown[i];o.position.copy(prevPos[i]);o.rotation.z=prevRot[i]});refresh()
- return out.toDataURL()
+ group.children.forEach((o,i)=>{o.visible=shown[i];o.position.copy(prevPos[i]);o.rotation.copy(prevRot[i])});refresh()
+ const url=out.toDataURL()
+ thumbCache.set(key,url)
+ return url
 }
 function panel(){
  side.innerHTML='';side.className=['views','explode','section','display','rotate'].includes(tool)?'narrow':''
@@ -1521,7 +1524,7 @@ function steps(){
  const image=list=>'<img alt="" src="'+thumb(list.map(p=>p.id))+'">'
  const est=estimatePrint(),prof=getPrinter(),fits=bedLayout?bedLayout.fits:true
  const printerCard=prints.length?(
-  '<div class="buildrow clickable '+(buildView==='bed'?'active':'')+'" id="cardPrint"><div class="row">'+image(prints)+'<div class="grow"><b>Make the '+esc(prints[0].name.toLowerCase())+(prints.length>1?' and '+(prints.length-1)+' more':'')+'</b><div class="row"><span class="'+(fits?'pill-ok':'pill-warn')+'">'+(fits?'Fits '+prof.bed[0]+'×'+prof.bed[1]+' mm':'Exceeds bed')+'</span></div><div class="row"><button class="white" id="download">Download '+icon('down')+'</button><button id="simPrint">'+(buildView==='bed'?'Simulate print':'View bed')+'</button><button id="how">Guide</button></div></div></div>'+
+  '<div class="buildrow clickable '+(buildView==='bed'?'active':'')+'" id="cardPrint"><div class="row">'+image(prints)+'<div class="grow"><b>Make the '+esc(prints[0].name.toLowerCase())+(prints.length>1?' and '+(prints.length-1)+' more':'')+'</b><div class="row"><span class="'+(fits?'pill-ok':'pill-warn')+'">'+(fits?'Fits '+prof.bed[0]+'×'+prof.bed[1]+' mm':'Exceeds bed')+'</span></div><div class="row actions"><button class="white" id="download">Download '+icon('down')+'</button><button id="simPrint">'+(buildView==='bed'?'Simulate':'View bed')+'</button><button id="how">Guide</button></div></div></div>'+
   (buildView==='bed'?(
    '<div class="stack"><label class="field">Printer<select id="printerSel">'+getPrinters().map(p=>'<option value="'+p.id+'" '+(p.id===printerId?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
    '<label class="field">Material<select id="matSel">'+Object.entries(MATERIALS).map(([k,m])=>'<option value="'+k+'" '+(k===printMat?'selected':'')+'>'+m.name+' ('+m.temp+')</option>').join('')+'</select></label>'+

@@ -1,4 +1,4 @@
-# Benchform 0.5.0
+# Benchform 0.6.0
 
 In a new Codex chat, try “Use $benchform to create an editable two-piece enclosure for a 65 × 30 × 15 mm controller. Open the studio.” Codex writes a local CadQuery model. The browser studio edits dimensions, displays the assembly and exports parts. Chat remains in Codex.
 
@@ -20,7 +20,7 @@ Use the four-corner button beside Share to enter full screen. Press Esc to retur
 - Open Parts to inspect sizes, isolate a part and adjust the joint. Hover a row to hide its part. Edit by hand opens the numeric dimensions in mm. Apply dimensions creates a parameter revision. Open the version at the top right to restore a previous set. History does not snapshot Python code. When `model.py` changes on disk, the Reload button in the header highlights so you can re-evaluate the model without restarting the server.
 - Use F to fit, 4 for Home, M to measure two mesh points, E to explode, X for a section, T for display options and P for Parts. Measurements in exploded view include the visual offsets. Select the percentage or drag the slider to change part separation. Section allows axis, position and direction changes. Reset returns the assembly to its initial display.
 - Try it opens a 3D workbench. Choose Room, Desk, Close-up or Top. Add --workshop to open Try it directly. A project with a local motion.bin study also offers recorded poses in the model selector. In that mode, Motion opens pose presets, motor readouts and an accessory toggle. The separate Reachy study is supplied outside this plugin. Rotate controls the camera, accessories, lamp and joint. Run sweep plays the MuJoCo trajectory. Pause and resume keep the current position. The tabletop, mat and tools scale with the model and serve as scenery only. They are excluded from exports and physics. Use Editor for measurement. The demo uses assumed properties and one ideal world-Z hinge. It does not simulate cables, contact, stress or real hardware.
-- Build it shows the parts, assembly notes and download choices. Share opens local export options. STEP includes all parts. The 3MF plate and STL archive contain printable components only. The full ZIP also includes build data. Exports use the last applied parameter revision and the assembled pose. Check the 256 mm plate, orientation and slicing settings before printing. No printer commands are sent.
+- Build it offers three interactive 3D views: **Print bed** (textured PEI plate with selectable printer profiles — Bambu Lab A1/P1S/X1C, A1 mini, Prusa MK4S, Voron 2.4 350 — plus live mesh-sliced layer-by-layer printing simulation, Z-hops, molten filament trail, and material/time estimates), **Assembly** (step-by-step animated seating with insertion guides and lock-in rings), and **Parts** (role-grouped explorer for Print, Buy, and Reference components). Share and Download export STEP (all parts), 3MF plate (packed for the selected printer), per-part STLs, or the full build ZIP. Exports use the last applied parameter revision and the assembled pose. Check bed size, orientation and slicing settings before printing. No printer commands are sent.
 - Ask Codex and Change prepare a request with the selected part and revision for you to paste into Codex. Nothing is sent to an external service.
 
 ## Verification
@@ -29,7 +29,7 @@ The demo passed a browser edit from 11 to 12 mm, page reload, restore to 11 mm a
 
 ## Developer notes
 
-The skill contains the model API and example. The browser source is `assets/source.js`. From the Benchform workspace root, run `npm run build` (or `npm run watch`) to rebuild `assets/studio.js`, `npm run test` to run backend and export verification, and `npm run test:ui` for Playwright UI checks. Retain `THREE-LICENSE.txt`. The Python backend declares its dependencies inline and supports `--port` in addition to `--demo`, `--workshop`, `--export`, and `--no-browser`. No Claude runtime is required.
+The skill contains the model API and example. The browser source is `assets/source.js`. From the Benchform workspace root, run `npm run build` (or `npm run watch`) to rebuild `assets/studio.js`, `npm run pack` to rebuild `outputs/Benchform-plugin.zip`, `npm run test` to run backend and export verification, and `npm run test:ui` for Playwright UI checks. Retain `THREE-LICENSE.txt`. The Python backend declares its dependencies inline and supports `--port` in addition to `--demo`, `--workshop`, `--export`, and `--no-browser`. No Claude runtime is required.
 
 
 
