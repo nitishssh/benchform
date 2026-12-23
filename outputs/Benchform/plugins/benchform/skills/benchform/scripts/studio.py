@@ -17,6 +17,7 @@ import secrets
 import shutil
 import tempfile
 import threading
+import urllib.parse
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,14 @@ HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 PART_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 MAX_POST_BYTES = 65_536
 GZIP_MIN_BYTES = 4_096
+
+PRINTER_PROFILES: dict[str, dict[str, Any]] = {
+    "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1 / P1S / X1C", "bed": [256, 256, 256]},
+    "bambu_a1_mini": {"id": "bambu_a1_mini", "name": "Bambu Lab A1 mini", "bed": [180, 180, 180]},
+    "prusa_mk4": {"id": "prusa_mk4", "name": "Prusa MK4S", "bed": [250, 210, 220]},
+    "voron_350": {"id": "voron_350", "name": "Voron 2.4 350", "bed": [350, 350, 350]},
+}
+DEFAULT_BED: tuple[float, float, float] = (256.0, 256.0, 256.0)
 
 
 def motion(j: dict[str, Any] | None) -> list[float]:
@@ -94,6 +103,7 @@ def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dic
                 role=role,
                 volume=round(shape.Volume(), 2),
                 size=mesh.extents.round(2).tolist(),
+                bounds=[mesh.bounds[0].round(3).tolist(), mesh.bounds[1].round(3).tolist()],
                 v=mesh.vertices.flatten().tolist(),
                 f=mesh.faces.flatten().tolist(),
             )
@@ -109,18 +119,77 @@ def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dic
         p=p,
         parts=parts,
         steps=m.steps,
+        assembly=getattr(m, "assembly", None),
+        printers=list(PRINTER_PROFILES.values()),
         joint=joint,
         track=motion(joint),
     )
     return scene, shapes, meshes
 
 
-def package(result: tuple[dict[str, Any], dict[str, Any], dict[str, Any]]) -> bytes:
-    """Pack STEP assembly, per-part STLs, 256 mm 3MF build plate, and build.json into a ZIP."""
+def pack_plate(
+    parts: list[dict[str, Any]],
+    meshes: dict[str, Any],
+    bed: tuple[float, float, float] = DEFAULT_BED,
+    margin: float = 5.0,
+    gap: float = 6.0,
+) -> dict[str, list[float]]:
+    """Pack printable parts onto a build plate in rows, centered on the bed."""
+    bed_x, bed_y, bed_z = bed
+    x = margin
+    y = margin
+    row_depth = 0.0
+    placed: list[tuple[str, float, float, float, float]] = []
+    max_x = margin
+    max_y = margin
+
+    for part in parts:
+        if part["role"] != "print":
+            continue
+        key = part["id"]
+        mesh = meshes[key]
+        w, l, h = (float(v) for v in mesh.extents)
+        if x > margin and x + w > bed_x - margin:
+            x = margin
+            y += row_depth + gap
+            row_depth = 0.0
+        if x + w > bed_x - margin or y + l > bed_y - margin or h > bed_z:
+            raise ValueError(
+                f"Parts exceed the {int(bed_x)} × {int(bed_y)} × {int(bed_z)} mm build plate."
+            )
+        placed.append((key, x, y, w, l))
+        max_x = max(max_x, x + w)
+        max_y = max(max_y, y + l)
+        x += w + gap
+        row_depth = max(row_depth, l)
+
+    if not placed:
+        return {}
+
+    used_w = max_x - margin
+    used_l = max_y - margin
+    shift_x = max(margin, (bed_x - used_w) / 2.0) - margin
+    shift_y = max(margin, (bed_y - used_l) / 2.0) - margin
+
+    offsets: dict[str, list[float]] = {}
+    for key, px, py, _w, _l in placed:
+        bmin = meshes[key].bounds[0]
+        offsets[key] = [
+            round(px + shift_x - float(bmin[0]), 4),
+            round(py + shift_y - float(bmin[1]), 4),
+            round(-float(bmin[2]), 4),
+        ]
+    return offsets
+
+
+def package(
+    result: tuple[dict[str, Any], dict[str, Any], dict[str, Any]],
+    bed: tuple[float, float, float] = DEFAULT_BED,
+) -> bytes:
+    """Pack STEP assembly, per-part STLs, 3MF build plate, and build.json into a ZIP."""
     scene, shapes, meshes = result
     plate = tm.Scene()
-    x = y = 5.0
-    row = 0.0
+    offsets = pack_plate(scene["parts"], meshes, bed=bed)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         folder = Path(tmp_dir)
@@ -133,25 +202,17 @@ def package(result: tuple[dict[str, Any], dict[str, Any], dict[str, Any]]) -> by
                 continue
 
             mesh = meshes[key].copy()
-            w, l, h = mesh.extents
-            if x + w > 251:
-                x = 5.0
-                y += row + 5.0
-                row = 0.0
-            if x + w > 251 or y + l > 251 or h > 256:
-                raise ValueError("Parts exceed a single 256 mm build plate.")
-
-            mesh.apply_translation([x, y, 0.0] - mesh.bounds[0])
+            mesh.apply_translation(offsets[key])
             mesh.export(folder / f"{key}.stl")
             plate.add_geometry(mesh, node_name=key, geom_name=key)
-            x += w + 5.0
-            row = max(row, l)
 
         if len(plate.geometry):
             plate.export(file_obj=str(folder / "plate.3mf"))
         assy.export(str(folder / "assembly.step"))
         build_meta = {
             **scene,
+            "bed": list(bed),
+            "plateOffsets": offsets,
             "parts": [
                 {k: v for k, v in part.items() if k not in ("v", "f")}
                 for part in scene["parts"]
@@ -240,14 +301,12 @@ class ModelSession:
             self.versions = [_default_params(self.module)]
 
         self.result = evaluate(self.module, self.versions[-1])
-        self._bundle_cache_key: tuple[tuple[int, int], int] | None = None
-        self._bundle_cache: bytes | None = None
-        self._parts_zip_cache: bytes | None = None
+        self._bundle_cache: dict[tuple[tuple[int, int], int, tuple[float, float, float]], bytes] = {}
+        self._parts_zip_cache: dict[tuple[tuple[int, int], int, tuple[float, float, float]], bytes] = {}
 
     def _invalidate_cache(self) -> None:
-        self._bundle_cache_key = None
-        self._bundle_cache = None
-        self._parts_zip_cache = None
+        self._bundle_cache.clear()
+        self._parts_zip_cache.clear()
 
     def has_study(self) -> bool:
         motion_file = self.root / "motion.bin"
@@ -330,26 +389,27 @@ class ModelSession:
             self._invalidate_cache()
             return self.scene_payload(reloaded=True, schema_reset=schema_reset)
 
-    def get_bundle(self) -> bytes:
+    def get_bundle(self, bed: tuple[float, float, float] = DEFAULT_BED) -> bytes:
         with self._lock:
-            cache_key = (self._model_sig, len(self.versions))
-            if self._bundle_cache is not None and self._bundle_cache_key == cache_key:
-                return self._bundle_cache
-            bundle = package(self.result)
-            self._bundle_cache = bundle
-            self._bundle_cache_key = cache_key
-            self._parts_zip_cache = None
+            cache_key = (self._model_sig, len(self.versions), bed)
+            cached = self._bundle_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            bundle = package(self.result, bed=bed)
+            self._bundle_cache[cache_key] = bundle
             return bundle
 
-    def get_export(self, route: str) -> tuple[bytes, str]:
-        bundle_bytes = self.get_bundle()
+    def get_export(self, route: str, bed: tuple[float, float, float] = DEFAULT_BED) -> tuple[bytes, str]:
+        bundle_bytes = self.get_bundle(bed=bed)
         if route == "download.zip":
             return bundle_bytes, "application/zip"
 
         if route == "parts.zip":
             with self._lock:
-                if self._parts_zip_cache is not None:
-                    return self._parts_zip_cache, "application/zip"
+                cache_key = (self._model_sig, len(self.versions), bed)
+                cached = self._parts_zip_cache.get(cache_key)
+                if cached is not None:
+                    return cached, "application/zip"
                 with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as bundle:
                     stl_names = [item for item in bundle.namelist() if item.endswith(".stl")]
                     if not stl_names:
@@ -358,8 +418,9 @@ class ModelSession:
                     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
                         for item in stl_names:
                             out.writestr(item, bundle.read(item))
-                    self._parts_zip_cache = buf.getvalue()
-                    return self._parts_zip_cache, "application/zip"
+                    payload = buf.getvalue()
+                    self._parts_zip_cache[cache_key] = payload
+                    return payload, "application/zip"
 
         with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as bundle:
             if route not in bundle.namelist():
@@ -427,7 +488,9 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
             host = host_ref[0]
             if self.headers.get("Host") != host or not self.path.startswith(prefix):
                 return self.send_error(404)
-            route = self.path[len(prefix) :].split("?", 1)[0]
+            path_part, _, query_str = self.path[len(prefix) :].partition("?")
+            route = path_part
+            query = urllib.parse.parse_qs(query_str)
 
             try:
                 if is_post:
@@ -462,7 +525,14 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
                         return self.send_payload(motion_file.read_bytes(), "application/octet-stream")
                     return self.send_error(404)
                 if route in ("download.zip", "plate.3mf", "assembly.step", "parts.zip"):
-                    data, mime = session.get_export(route)
+                    printer_id = (query.get("printer") or [""])[0]
+                    bed = DEFAULT_BED
+                    if printer_id:
+                        profile = PRINTER_PROFILES.get(printer_id)
+                        if not profile:
+                            raise ValueError(f"Unknown printer profile: {printer_id}")
+                        bed = tuple(float(v) for v in profile["bed"])
+                    data, mime = session.get_export(route, bed=bed)
                     return self.send_payload(data, mime)
                 if route in ("", "studio.js"):
                     target = ASSETS / (route or "index.html")

@@ -95,11 +95,44 @@ def main() -> None:
                 page.wait_for_function("document.title.includes('Live Reloaded Bridge')")
                 assert "stale" not in (page.locator("#reload").get_attribute("class") or "")
 
-                # Exercise Try it and Build it modes
+                # Exercise Try it and Build it modes (3D Printer Simulation, Assembly, Parts)
                 page.locator("#test").click()
                 page.wait_for_selector("#rotate")
+
                 page.locator("#print").click()
                 page.wait_for_selector("#package")
+                page.wait_for_selector("#bview-bed.on")
+                page.wait_for_selector("#printerSel")
+                page.wait_for_selector("#printScrub")
+
+                # Switch printer & material, run layer-by-layer print simulation
+                page.locator("#printerSel").select_option("bambu_a1_mini")
+                page.locator("#matSel").select_option("petg")
+                page.locator("#layerSel").select_option("0.16")
+                page.locator("#printScrub").fill("550")
+                page.locator("#printScrub").dispatch_event("input")
+                assert "Layer" in page.locator("#printLayer").inner_text()
+                assert "A1 mini" in page.locator("#printMeta").inner_text()
+                page.locator("#printPlay").click()
+                page.wait_for_timeout(350)
+                page.locator("#printPlay").click()
+
+                # Switch to interactive Parts Assembly mode and step through
+                page.locator("#bview-assembly").click()
+                page.wait_for_selector("#asmMeta")
+                assert "Step 1" in page.locator("#asmMeta").inner_text()
+                page.locator("#asmNext").click()
+                page.wait_for_timeout(300)
+                assert "Step 2" in page.locator("#asmMeta").inner_text()
+                page.locator("[data-asm='2']").click()
+                page.wait_for_timeout(300)
+                assert "Step 3" in page.locator("#asmMeta").inner_text()
+
+                # Switch to Build Parts explorer and jump back to bed
+                page.locator("#bview-parts").click()
+                page.wait_for_selector("#goBed")
+                page.locator("#goBed").click()
+                page.wait_for_selector("#bview-bed.on")
 
                 browser.close()
                 assert not errors, f"Browser console/page errors: {errors}"

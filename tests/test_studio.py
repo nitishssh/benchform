@@ -212,14 +212,35 @@ class BenchformBackendTests(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertIn("latest revision", json.loads(raw)["error"])
 
-            # 6. Concurrent GET requests over ThreadingHTTPServer
-            endpoints = ["status", "scene", "assembly.step", "plate.3mf", "parts.zip", "download.zip"]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            # 6. Concurrent GET requests over ThreadingHTTPServer + printer profile export
+            endpoints = [
+                "status",
+                "scene",
+                "assembly.step",
+                "plate.3mf",
+                "plate.3mf?printer=bambu_a1_mini",
+                "parts.zip",
+                "download.zip",
+            ]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
                 futs = [pool.submit(_request, base_url + ep) for ep in endpoints]
+                results = {}
                 for ep, fut in zip(endpoints, futs):
                     st, _, payload = fut.result()
                     self.assertEqual(st, 200, f"endpoint {ep} failed")
                     self.assertGreater(len(payload), 10)
+                    results[ep] = payload
+
+            # Verify custom 180 mm A1 mini 3MF fits within 180 mm bed
+            mini_scene = tm.load_scene(io.BytesIO(results["plate.3mf?printer=bambu_a1_mini"]), file_type="3mf")
+            self.assertEqual(len(mini_scene.geometry), 2)
+            self.assertGreaterEqual(float(mini_scene.bounds.min()), -0.001)
+            self.assertLess(float(mini_scene.bounds.max()), 180.0)
+
+            # Invalid printer profile -> 400
+            status, _, raw = _request(base_url + "plate.3mf?printer=unknown_printer")
+            self.assertEqual(status, 400)
+            self.assertIn("Unknown printer", json.loads(raw)["error"])
 
             # 7. Live reload: detect edit on disk via /status
             status, _, raw = _request(base_url + "status")

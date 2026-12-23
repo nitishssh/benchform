@@ -20,7 +20,10 @@ const paths={
  rotate:'M5 14a7 7 0 1 1 12 2M5 11c-9 7-1 11 10 4S22 6 20 6M3 14l1 4 4-1',
  check:'M3 12l6 6L21 5',fit:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
  play:'M6 3 21 12 6 21Z',pause:'M8 4v16M16 4v16',
- reload:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5'
+ reload:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
+ printer:'M6 9V3h12v6 M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2 M6 14h12v7H6z',
+ layers:'M12 2 2 7l10 5 10-5-10-5Z M2 12l10 5 10-5 M2 17l10 5 10-5',
+ prev:'M15 18l-6-6 6-6',next:'M9 18l6-6-6-6'
 }
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
 all('[data-i]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.i)))
@@ -54,12 +57,31 @@ function frame(){
  const panelWidth=side.offsetWidth
  const shift=w>770?(panelWidth?Math.ceil((panelWidth+12)/2):0):0
  const available=(w-shift*2)/h
- const extent=span*(mode===1?Math.max((activeRig()?[3.35,2.49,2.9,6.09]:[3.05,1.74,2.66,6.09])[deskView],[4.4,activeRig()?1.28:1.94,3.98,8.85][deskView]/available):(1.60+explosion*.006)/Math.min(1,available))
- Object.assign(camera,{left:-extent*aspect/2,right:extent*aspect/2,top:extent/2,bottom:-extent/2,near:.01,far:span*100})
+ let extent
+ if(mode===1){
+  extent=span*Math.max((activeRig()?[3.35,2.49,2.9,6.09]:[3.05,1.74,2.66,6.09])[deskView],[4.4,activeRig()?1.28:1.94,3.98,8.85][deskView]/available)
+ }else if(mode===2&&buildView==='bed'){
+  const [bx,by]=getPrinter().bed
+  extent=Math.max(bx,by)*1.46/Math.min(1,available)
+ }else{
+  const extra=mode===2&&buildView==='assembly'?.32:explosion*.006
+  extent=span*(1.60+extra)/Math.min(1,available)
+ }
+ const farDist=mode===2&&buildView==='bed'?Math.max(span,Math.max(...getPrinter().bed))*40:span*100
+ Object.assign(camera,{left:-extent*aspect/2,right:extent*aspect/2,top:extent/2,bottom:-extent/2,near:.01,far:farDist})
  camera.setViewOffset(w,h,shift,mode===1&&deskView===0?-h*.018:7,w,h);camera.updateProjectionMatrix();invalidate()
 }
 function fit(i=0){
  camera.up.set(0,up===1?1:0,up===2?1:0)
+ if(mode===2&&buildView==='bed'){
+  camera.up.set(0,0,1)
+  const [bx,by,bz]=getPrinter().bed
+  const maxZ=bedLayout?.maxZ||20
+  const focal=new T.Vector3(bx/2,by/2,Math.min(bz*.22,Math.max(18,maxZ*.75)))
+  const dir=new T.Vector3(.62,-1,.62).normalize()
+  camera.position.copy(focal).addScaledVector(dir,Math.max(bx,by)*4.5)
+  controls.target.copy(focal);camera.zoom=1;frame();controls.update();return
+ }
  const d=[[.72,-1,.68],[0,-.0001,1],[0,-1,.0001],[1,0,.0001]][i]
  const dir=new T.Vector3(...(mode===1?[[.33,-1,.7],[.50,-1,activeRig()?.32:.95],[0,-.00001,1],[.36,-1,.37]][deskView]:d)).normalize()
  if(up===1)dir.applyAxisAngle(new T.Vector3(1,0,0),-Math.PI/2)
@@ -117,32 +139,80 @@ function makeGrid(){
 }
 function refresh(){
  if(!model)return
- grid.visible=spacing!==0&&mode===0
- grid.position.setComponent(up,bounds.min.getComponent(up)-span*(.002+explosion*.0045))
+ const inBed=mode===2&&buildView==='bed'
+ const inAsm=mode===2&&buildView==='assembly'
+ const inBuildParts=mode===2&&buildView==='parts'
+ grid.visible=(spacing!==0&&mode===0)||inAsm||inBuildParts
+ grid.position.setComponent(up,bounds.min.getComponent(up)-span*(.002+(mode===0?explosion*.0045:0)))
  cut.normal.set(0,0,0).setComponent(axis,-flip);cut.constant=plane*flip
  if(mode===1)workshop()
  bench.visible=mode===1;bench.scale.setScalar(span);bench.position.copy(center);bench.position.z=bounds.min.z
- controls.maxPolarAngle=mode===1?Math.PI*.465:Math.PI
- skyLight.intensity=mode===1?1.22:1.84
- sun.intensity=mode===1?2.14:1.74
+ printerGroup.visible=inBed;asmGuideGroup.visible=inAsm
+ controls.maxPolarAngle=(mode===1||inBed)?Math.PI*.485:Math.PI
+ skyLight.intensity=mode===1?1.22:inBed?1.55:1.84
+ sun.intensity=mode===1?2.14:inBed?1.95:1.74
  if(mode===1)lightDesk();showWorkshop()
- const radius=span*(mode===1?3.7:1)
- if(sun.shadow.camera.right!==radius){
-  Object.assign(sun.shadow.camera,{left:-radius,right:radius,bottom:-radius,top:radius,near:span*.04,far:span*8})
-  sun.shadow.camera.updateProjectionMatrix()
+ if(inBed){
+  ensurePrinterScene()
+  const [bx,by,bz]=getPrinter().bed,bs=Math.max(bx,by)
+  sun.position.set(bx*.12,-by*.55,bz*1.45);sun.target.position.set(bx/2,by/2,0)
+  Object.assign(sun.shadow.camera,{left:-bs*.9,right:bs*.9,bottom:-bs*.9,top:bs*.9,near:bs*.1,far:bs*4})
+  sun.shadow.normalBias=bs*.0022;sun.shadow.camera.updateProjectionMatrix()
+ }else{
+  sun.position.copy(center).addScaledVector(new T.Vector3(-1,-1.7,3),span);sun.target.position.copy(center)
+  const radius=span*(mode===1?3.7:1)
+  if(sun.shadow.camera.right!==radius){
+   Object.assign(sun.shadow.camera,{left:-radius,right:radius,bottom:-radius,top:radius,near:span*.04,far:span*8})
+   sun.shadow.camera.updateProjectionMatrix()
+  }
+  sun.shadow.normalBias=span*.0026
  }
- floor.visible=false;renderer.shadowMap.enabled=mode===1||style===2
+ floor.visible=false;renderer.shadowMap.enabled=mode===1||inBed||style===2
+ const asmState=inAsm?assemblyPartStates():null
  group.children.forEach((o,i)=>{
-  o.visible=!hidden.has(o.name);o.position.copy(o.userData.split).multiplyScalar(explosion/75)
+  const p=model.parts[i],m=o.material
+  if(inBed){
+   const isPrint=p.role==='print'
+   o.visible=isPrint&&!hidden.has(o.name)
+   const off=bedLayout?.offsets[o.name]
+   if(off)o.position.set(off[0],off[1],off[2]);else o.position.set(0,0,0)
+   o.rotation.z=0
+   const over=bedLayout?.overflowIds.has(o.name)
+   m.color.set(over?'#e85a4f':p.color)
+   m.emissive.set(over?0x45120c:o.name===selected?0x204164:0)
+   m.metalness=.06;m.roughness=.52;m.transparent=false;m.opacity=1;m.depthWrite=true
+   o.children[0].visible=printProgress>=.999
+   o.traverse(c=>{c.material.clippingPlanes=printProgress<.999?[printCut]:[]})
+   return
+  }
+  if(inAsm){
+   const st=asmState.get(o.name)||{phase:'done',off:null}
+   o.visible=!hidden.has(o.name)
+   if(st.phase==='active'&&st.off){
+    const ease=1-Math.pow(1-asmT,3)
+    o.position.copy(st.off).multiplyScalar(1-ease)
+   }else o.position.set(0,0,0)
+   o.rotation.z=(asmIndex===asmSteps.length-1&&model.joint?.moving.includes(o.name))?angle*Math.PI/180:0
+   m.color.set(p.color)
+   m.emissive.set(st.phase==='active'?0x1f4970:o.name===selected?0x204164:0)
+   m.metalness=.08;m.roughness=.55
+   const ghost=st.phase==='future'
+   m.transparent=ghost;m.opacity=ghost?.14:1;m.depthWrite=!ghost
+   o.children[0].visible=!ghost
+   o.traverse(c=>{c.material.clippingPlanes=[]})
+   return
+  }
+  o.visible=!hidden.has(o.name);o.position.copy(o.userData.split).multiplyScalar(mode===0?explosion/75:0)
   o.rotation.z=model.joint?.moving.includes(o.name)?angle*Math.PI/180:0
-  const m=o.material
   m.emissive.set(o.name===selected?0x204164:0)
-  m.color.set(style===1?['#cd7741','#78ada0','#919cae','#be8bb7','#cab674'][i%5]:model.parts[i].color)
+  m.color.set(style===1?['#cd7741','#78ada0','#919cae','#be8bb7','#cab674'][i%5]:p.color)
   m.metalness=mode===1?.08:style===2?.27:0;m.roughness=mode===1?.48:style===2?.37:.82
   m.transparent=transparent;m.opacity=transparent?.31:1;m.depthWrite=!transparent
   o.children[0].visible=edges&&mode!==1
-  o.traverse(c=>{c.material.clippingPlanes=section?[cut]:[]})
+  o.traverse(c=>{c.material.clippingPlanes=section&&mode===0?[cut]:[]})
  })
+ if(inBed)updatePrinterSim()
+ if(inAsm)updateAssemblyGuides(asmState)
  invalidate()
 }
 function draw(){
@@ -169,7 +239,9 @@ function draw(){
   delta.z=span*(ranks.indexOf(i)/Math.max(1,ranks.length-1)-.5)*.62;o.userData.split=delta
  })
  document.title=model.title+' · Benchform';$('#history').textContent='v'+model.versions.length
- $('#test').hidden=!model.joint;fit();refresh();bars();panel()
+ $('#test').hidden=!model.joint
+ computeBedLayout();buildAssemblySteps()
+ fit();refresh();bars();panel()
 }
 function setStale(stale,announce=false){
  const changed=stale&&!modelStale
@@ -684,6 +756,277 @@ function roomFacing(){
  room.userData.light.intensity=span*span*1.15;room.userData.light.distance=span*3.5
 }
 
+// --- Build it: 3D Printer Bed Simulation, Animated Parts Assembly & Role Explorer ---
+const printerGroup=new T.Group(),asmGuideGroup=new T.Group()
+printerGroup.visible=false;asmGuideGroup.visible=false;scene.add(printerGroup,asmGuideGroup)
+const printCut=new T.Plane(new T.Vector3(0,0,-1),1000)
+const FALLBACK_PRINTERS=[
+ {id:'bambu_a1',name:'Bambu Lab A1 / P1S / X1C',bed:[256,256,256]},
+ {id:'bambu_a1_mini',name:'Bambu Lab A1 mini',bed:[180,180,180]},
+ {id:'prusa_mk4',name:'Prusa MK4S',bed:[250,210,220]},
+ {id:'voron_350',name:'Voron 2.4 350',bed:[350,350,350]}
+]
+const MATERIALS={
+ pla:{name:'PLA',density:1.24,temp:'210°C / 60°C',speed:1},
+ petg:{name:'PETG',density:1.27,temp:'245°C / 75°C',speed:.82},
+ abs:{name:'ABS',density:1.04,temp:'260°C / 100°C',speed:.88},
+ tpu:{name:'TPU',density:1.21,temp:'225°C / 45°C',speed:.55}
+}
+let buildView='bed',printerId='bambu_a1',printMat='pla',layerH=.2,infillPct=20,printProgress=1,printPlaying=false,printSpeed=1,printLastT=0
+let bedLayout=null,builtPrinterKey='',zCarriageObj=null,gantryObj=null,headObj=null,nozzleRing=null,nozzleLight=null
+let asmSteps=[],asmIndex=0,asmT=1,asmPlaying=false,asmLastT=0,asmHold=0
+
+function getPrinters(){return model?.printers?.length?model.printers:FALLBACK_PRINTERS}
+function getPrinter(){const list=getPrinters();return list.find(p=>p.id===printerId)||list[0]}
+function computeBedLayout(){
+ if(!model){bedLayout=null;return}
+ const [bx,by,bz]=getPrinter().bed,margin=5,gap=6
+ let x=margin,y=margin,row=0,maxX=margin,maxY=margin,maxZ=0,totalVol=0
+ const placed=[],overflowIds=new Set()
+ for(let i=0;i<model.parts.length;i++){
+  const p=model.parts[i];if(p.role!=='print')continue
+  const obj=group.children[i];if(!obj)continue
+  obj.geometry.computeBoundingBox()
+  const bb=obj.geometry.boundingBox,sz=bb.getSize(new T.Vector3())
+  const w=sz.x,l=sz.y,h=sz.z
+  if(x>margin&&x+w>bx-margin){x=margin;y+=row+gap;row=0}
+  const over=x+w>bx-margin||y+l>by-margin||h>bz
+  if(over)overflowIds.add(p.id)
+  placed.push({id:p.id,name:p.name,x,y,w,l,h,min:bb.min.clone()})
+  maxX=Math.max(maxX,x+w);maxY=Math.max(maxY,y+l);maxZ=Math.max(maxZ,h);totalVol+=p.volume
+  x+=w+gap;row=Math.max(row,l)
+ }
+ const usedW=Math.max(0,maxX-margin),usedL=Math.max(0,maxY-margin)
+ const shiftX=Math.max(margin,(bx-usedW)/2)-margin,shiftY=Math.max(margin,(by-usedL)/2)-margin
+ const offsets={},boxes=[]
+ for(const item of placed){
+  const ox=item.x+shiftX-item.min.x,oy=item.y+shiftY-item.min.y,oz=-item.min.z
+  offsets[item.id]=[ox,oy,oz]
+  boxes.push({id:item.id,name:item.name,x0:item.x+shiftX,y0:item.y+shiftY,x1:item.x+shiftX+item.w,y1:item.y+shiftY+item.l,h:item.h})
+ }
+ bedLayout={fits:overflowIds.size===0,bed:[bx,by,bz],offsets,boxes,maxZ,totalVol,footprint:[usedW,usedL],overflowIds}
+}
+function estimatePrint(){
+ const mat=MATERIALS[printMat]||MATERIALS.pla
+ const maxZ=bedLayout?.maxZ||0,volCm3=(bedLayout?.totalVol||0)/1000
+ const totalLayers=Math.max(1,Math.ceil(maxZ/layerH))
+ const fillFrac=Math.min(1,.34+.66*(infillPct/100))
+ const massG=volCm3*mat.density*fillFrac
+ const filamentM=massG/(mat.density*Math.PI*.875*.875)
+ const minutes=volCm3>0?Math.max(4,Math.round(volCm3*(.2/layerH)*(.55+.45*infillPct/100)*1.65/mat.speed+4)):0
+ const hrs=Math.floor(minutes/60),mins=minutes%60
+ const timeStr=hrs?(hrs+'h '+mins+'m'):(mins+' min')
+ return {mat,totalLayers,massG,filamentM,minutes,timeStr,maxZ}
+}
+function ensurePrinterScene(){
+ const prof=getPrinter()
+ if(builtPrinterKey===prof.id&&printerGroup.children.length)return
+ dispose(printerGroup);builtPrinterKey=prof.id
+ const [bx,by,bz]=prof.bed
+ // Textured gold/charcoal PEI sheet texture
+ const c=document.createElement('canvas');c.width=1024;c.height=1024
+ const ctx=c.getContext('2d')
+ ctx.fillStyle='#24211c';ctx.fillRect(0,0,1024,1024)
+ let s=77;const r=()=>((s=Math.imul(1664525,s)+1013904223>>>0)/4294967296)
+ for(let i=0;i<18000;i++){ctx.fillStyle=r()>.45?'rgba(218,176,105,.075)':'rgba(0,0,0,.14)';ctx.fillRect(r()*1024,r()*1024,2,2)}
+ const sx=1024/bx,sy=1024/by
+ for(let x=0;x<=bx;x+=10){
+  const px=x*sx;ctx.strokeStyle=x%50===0?'rgba(235,198,125,.30)':'rgba(235,198,125,.10)';ctx.lineWidth=x%50===0?1.6:1
+  ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,1024);ctx.stroke()
+ }
+ for(let y=0;y<=by;y+=10){
+  const py=1024-y*sy;ctx.strokeStyle=y%50===0?'rgba(235,198,125,.30)':'rgba(235,198,125,.10)';ctx.lineWidth=y%50===0?1.6:1
+  ctx.beginPath();ctx.moveTo(0,py);ctx.lineTo(1024,py);ctx.stroke()
+ }
+ ctx.save();ctx.setLineDash([8,6]);ctx.strokeStyle='rgba(245,170,82,.42)';ctx.lineWidth=2
+ ctx.strokeRect(5*sx,5*sy,(bx-10)*sx,(by-10)*sy);ctx.restore()
+ ctx.fillStyle='rgba(245,196,120,.82)';ctx.font='bold 24px Consolas';ctx.textAlign='left'
+ ctx.fillText(prof.name.toUpperCase(),28,996)
+ ctx.textAlign='right';ctx.fillText(bx+' × '+by+' × '+bz+' mm  ·  TEXTURED PEI',996,996)
+ ctx.textAlign='left';ctx.font='18px Consolas';ctx.fillStyle='rgba(155,215,255,.72)';ctx.fillText('0,0',14,964)
+ // Rear nozzle wipe pad graphic
+ ctx.fillStyle='#3b3d42';ctx.fillRect(420,10,184,22)
+ const peiTex=new T.CanvasTexture(c);peiTex.colorSpace=T.SRGBColorSpace;peiTex.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),8)
+ const addBox=(w,d,h,x,y,z,color,metalness=.2,roughness=.55,parent=printerGroup)=>{
+  const m=new T.Mesh(new T.BoxGeometry(w,d,h),color.isMaterial?color:new T.MeshStandardMaterial({color,metalness,roughness}))
+  m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m
+ }
+ // Sub-bed heated aluminum carriage & PEI magnetic plate (top sits at Z=0)
+ addBox(bx+14,by+14,7,bx/2,by/2,-5.5,0x272b30,.45,.45)
+ addBox(bx,by,2,bx/2,by/2,-1,0x3a3226,.35,.5)
+ const peiTop=new T.Mesh(new T.PlaneGeometry(bx,by),new T.MeshStandardMaterial({map:peiTex,roughness:.62,metalness:.22}))
+ peiTop.position.set(bx/2,by/2,.05);peiTop.receiveShadow=true;printerGroup.add(peiTop)
+ // Front alignment tab & corner bed clips
+ addBox(46,12,2.2,bx/2,-6,-1,0x2b251c,.3,.55)
+ for(const cx of [10,bx-10])for(const cy of [10,by-10])addBox(12,12,2.5,cx,cy,-8.2,0x555c63,.5,.4)
+ // Subtle build-volume wireframe envelope
+ const cage=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(bx,by,bz)),new T.LineBasicMaterial({color:0x7fb4e6,transparent:true,opacity:.22}))
+ cage.position.set(bx/2,by/2,bz/2);printerGroup.add(cage)
+ // Printer vertical Z-columns, leadscrews, and top bridge
+ const colH=bz+34
+ for(const sideX of [-16,bx+16]){
+  addBox(14,18,colH,sideX,by*.52,colH/2-12,0x252a30,.55,.38)
+  const screw=new T.Mesh(new T.CylinderGeometry(3.2,3.2,colH-16,12),new T.MeshStandardMaterial({color:0xa8b3bc,metalness:.75,roughness:.28}))
+  screw.rotation.x=Math.PI/2;screw.position.set(sideX+(sideX<0?10:-10),by*.52,colH/2-12);printerGroup.add(screw)
+ }
+ addBox(bx+46,18,14,bx/2,by*.52,bz+22,0x252a30,.55,.38)
+ // Base chassis rails
+ addBox(bx+46,by+34,12,bx/2,by/2,-16,0x191d22,.35,.55)
+ // Z-carriage with left & right CoreXY Y-guide rails (tracks nozzleZ)
+ zCarriageObj=new T.Group();printerGroup.add(zCarriageObj)
+ for(const sideX of [-12,bx+12]){
+  addBox(8,by+24,8,sideX,by/2,34,0x2e353d,.55,.38,zCarriageObj)
+  addBox(3,by+16,3,sideX+(sideX<0?4.5:-4.5),by/2,34,0xb8c3cc,.8,.24,zCarriageObj)
+ }
+ // Movable X-gantry rail riding on the Y-rails
+ gantryObj=new T.Group();zCarriageObj.add(gantryObj)
+ addBox(bx+26,10,12,bx/2,0,34,0x343b43,.6,.35,gantryObj)
+ addBox(bx+20,4,4,bx/2,-6,34,0xc2ccd4,.8,.25,gantryObj)
+ // Movable extruder toolhead (nozzle tip sits at local (0,0,0))
+ headObj=new T.Group();gantryObj.add(headObj)
+ addBox(24,22,28,0,0,28,0x2b323b,.25,.48,headObj)
+ addBox(26,6,5,0,-10,34,0x4998e8,.1,.3,headObj)
+ addBox(14,14,8,0,0,12,0x9ea8b0,.75,.3,headObj)
+ const nozzle=new T.Mesh(new T.ConeGeometry(3.2,7,14),new T.MeshStandardMaterial({color:0xd9a148,metalness:.85,roughness:.25}))
+ nozzle.rotation.x=-Math.PI/2;nozzle.position.set(0,0,3.5);headObj.add(nozzle)
+ nozzleRing=new T.Mesh(new T.TorusGeometry(2.6,.75,8,20),new T.MeshBasicMaterial({color:0xff9d3b}))
+ nozzleRing.position.set(0,0,.4);headObj.add(nozzleRing)
+ nozzleLight=new T.PointLight(0xff9a3c,0,70,2);nozzleLight.position.set(0,0,3);headObj.add(nozzleLight)
+}
+function updatePrinterSim(){
+ if(!bedLayout||!gantryObj||!headObj)return
+ const [bx,by,bz]=bedLayout.bed,est=estimatePrint(),maxZ=Math.max(.1,bedLayout.maxZ)
+ const curZ=maxZ*printProgress
+ printCut.constant=Math.max(.05,curZ)
+ const activeBoxes=bedLayout.boxes.filter(b=>curZ<=b.h+.05)
+ if(printProgress>=.999||!bedLayout.boxes.length){
+  // Park gantry cleanly at rear-left above the finished print
+  zCarriageObj.position.set(0,0,Math.min(bz-34,Math.max(46,maxZ+28)))
+  gantryObj.position.set(0,by-18,0)
+  headObj.position.set(22,0,0)
+  if(nozzleRing)nozzleRing.visible=false
+  if(nozzleLight)nozzleLight.intensity=0
+ }else{
+  const layerFloat=curZ/layerH,layerIdx=Math.floor(layerFloat),phase=layerFloat-layerIdx
+  const list=activeBoxes.length?activeBoxes:bedLayout.boxes
+  const partIdx=Math.min(list.length-1,Math.floor(phase*list.length))
+  const localP=(phase*list.length)-partIdx
+  const b=list[partIdx]
+  let nx,ny
+  if(localP<.45){
+   // Perimeter pass around the active part footprint
+   const u=localP/.45*4,seg=Math.floor(u),t=u-seg
+   if(seg===0){nx=b.x0+(b.x1-b.x0)*t;ny=b.y0}
+   else if(seg===1){nx=b.x1;ny=b.y0+(b.y1-b.y0)*t}
+   else if(seg===2){nx=b.x1-(b.x1-b.x0)*t;ny=b.y1}
+   else{nx=b.x0;ny=b.y1-(b.y1-b.y0)*t}
+  }else{
+   // Rectilinear infill sweep
+   const u=(localP-.45)/.55,passes=5,v=u*passes,row=Math.floor(v),t=v-row
+   const even=(row+layerIdx)%2===0
+   nx=even?(b.x0+(b.x1-b.x0)*t):(b.x1-(b.x1-b.x0)*t)
+   ny=b.y0+(b.y1-b.y0)*Math.min(1,(row+.5)/passes)
+  }
+  zCarriageObj.position.set(0,0,curZ)
+  gantryObj.position.set(0,ny,0)
+  headObj.position.set(nx,0,0)
+  if(nozzleRing){nozzleRing.visible=printProgress>0;nozzleRing.scale.setScalar(.88+.18*Math.sin(performance.now()*.02))}
+  if(nozzleLight)nozzleLight.intensity=printProgress>0?260:0
+ }
+ const curLayer=Math.min(est.totalLayers,Math.max(0,Math.round(printProgress*est.totalLayers)))
+ if($('#printScrub'))$('#printScrub').value=Math.round(printProgress*1000)
+ if($('#printLayer'))$('#printLayer').textContent='Layer '+curLayer+' / '+est.totalLayers+' · '+curZ.toFixed(1)+' mm'
+ if($('#printMeta'))$('#printMeta').textContent=getPrinter().name+' · '+est.mat.name+' · ~'+est.massG.toFixed(1)+' g · ~'+est.timeStr
+}
+function buildAssemblySteps(){
+ asmSteps=[];asmIndex=0;asmT=1;asmPlaying=false
+ if(!model)return
+ if(Array.isArray(model.assembly)&&model.assembly.length){
+  asmSteps=model.assembly.map((s,i)=>({title:s.title||('Step '+(i+1)),note:s.description||'',parts:s.parts||[]}))
+  return
+ }
+ const moving=new Set(model.joint?.moving||[])
+ const refs=model.parts.filter(p=>p.role==='reference'&&!moving.has(p.id))
+ const prints=model.parts.filter(p=>p.role==='print')
+ const buys=model.parts.filter(p=>p.role==='buy')
+ const movers=model.parts.filter(p=>moving.has(p.id)&&p.role!=='print')
+ const notesList=model.steps||[]
+ let noteIdx=0
+ if(refs.length)asmSteps.push({title:'Position '+refs.map(p=>p.name).join(' & '),note:notesList[noteIdx++]||'Place the base/reference fixture on a flat surface.',parts:refs.map(p=>p.id)})
+ for(const p of prints){
+  asmSteps.push({title:'Install '+p.name,note:notesList[Math.min(noteIdx,notesList.length-1)]||'Align and seat '+p.name+' onto the mating posts.',parts:[p.id]})
+ }
+ if(prints.length)noteIdx++
+ for(const p of buys){
+  asmSteps.push({title:'Add '+p.name,note:'Install hardware component: '+p.name+'.',parts:[p.id]})
+ }
+ if(movers.length){
+  asmSteps.push({title:'Seat '+movers.map(p=>p.name).join(' & '),note:notesList[Math.min(noteIdx,notesList.length-1)]||'Seat the moving component and verify smooth clearance.',parts:movers.map(p=>p.id)})
+ }
+ asmSteps.push({title:'Complete assembly',note:notesList[notesList.length-1]||'Inspect all clearances and fasteners before use.',parts:[]})
+}
+function assemblyPartStates(){
+ const map=new Map()
+ const activeIds=new Set(asmSteps[asmIndex]?.parts||[])
+ const doneIds=new Set()
+ for(let i=0;i<asmIndex;i++)for(const id of asmSteps[i].parts)doneIds.add(id)
+ const lift=Math.max(18,span*.42)
+ group.children.forEach((o,i)=>{
+  const id=o.name
+  if(doneIds.has(id)||asmIndex>=asmSteps.length-1){map.set(id,{phase:'done',off:null});return}
+  if(activeIds.has(id)){
+   const off=o.userData.split?o.userData.split.clone().multiplyScalar(.9):new T.Vector3()
+   off.z=Math.max(lift,Math.abs(off.z)+lift*.6)
+   map.set(id,{phase:'active',off})
+   return
+  }
+  map.set(id,{phase:'future',off:null})
+ })
+ return map
+}
+function updateAssemblyGuides(asmState){
+ dispose(asmGuideGroup)
+ if(!asmState||asmT>=.98)return
+ const activeMat=new T.LineBasicMaterial({color:0x7ec0ff,transparent:true,opacity:.85})
+ group.children.forEach(o=>{
+  const st=asmState.get(o.name)
+  if(!st||st.phase!=='active'||!st.off)return
+  o.geometry.computeBoundingBox()
+  const c=o.geometry.boundingBox.getCenter(new T.Vector3())
+  const from=c.clone().add(st.off),to=c.clone()
+  asmGuideGroup.add(new T.Line(new T.BufferGeometry().setFromPoints([from,to]),activeMat))
+  const tip=new T.Mesh(new T.ConeGeometry(Math.max(1.4,span*.016),Math.max(3.6,span*.042),10),new T.MeshBasicMaterial({color:0x8fc0ff}))
+  const dir=to.clone().sub(from).normalize()
+  tip.position.copy(to).addScaledVector(dir,-Math.max(1.8,span*.02))
+  tip.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir)
+  asmGuideGroup.add(tip)
+ })
+}
+function setBuildView(view,openSide){
+ if(!model)return
+ buildView=view
+ if(openSide)tool=openSide
+ printPlaying=false;asmPlaying=false
+ stage.style.background=mode===2&&buildView==='bed'?'radial-gradient(ellipse at 48% 54%,#202630,#0c0d10)':''
+ if(view==='bed'){computeBedLayout();ensurePrinterScene();if(printProgress===0)printProgress=1}
+ if(view==='assembly'){if(!asmSteps.length)buildAssemblySteps();asmT=0;asmLastT=0}
+ hidden.clear();selected='';reset();fit();refresh();bars();panel()
+}
+function jumpAsm(idx){
+ asmIndex=Math.max(0,Math.min(asmSteps.length-1,idx))
+ asmT=asmIndex===asmSteps.length-1?1:0;asmHold=0;asmLastT=0
+ if(asmIndex===asmSteps.length-1&&model.joint)angle=0
+ refresh();bars();panel()
+}
+function togglePrintPlay(){
+ if(printProgress>=.995)printProgress=0
+ printPlaying=!printPlaying;printLastT=0;bars();invalidate()
+}
+function toggleAsmPlay(){
+ if(asmIndex>=asmSteps.length-1&&asmT>=1){asmIndex=0;asmT=0}
+ asmPlaying=!asmPlaying;asmLastT=0;asmHold=0;bars();invalidate()
+}
+
 
 const click=(id,f)=>{const b=$('#'+id);if(b)b.onclick=f}
 const bind=(sel,k,fn)=>all(sel).forEach(b=>b.onclick=()=>fn(b.dataset[k],b))
@@ -697,15 +1040,42 @@ function bars(){
   bar.prepend(bar.querySelector('[data-desk="3"]'))
   bind('[data-desk]','desk',i=>{deskView=+i;spin=false;fit();bars();panel()})
  }
- if(mode===2)bar.innerHTML=btn('steps','list','Steps','','Steps')+btn('parts','cube','Parts','','Parts')
- bottom.hidden=mode===2
- bottom.innerHTML=mode===0?btn('pointer','pointer','Select')+btn('options2','down','Pointer tools','tiny')+btn('measure','measure','Measure')+btn('edit','edit','Edit by hand')+btn('change','change','Change','','Change'):mode===1?btn('restart','','Restart','','Restart')+(model.joint?btn('play',start===null?'play':'pause',start===null?(elapsed?'Resume':'Run sweep'):'Pause','',start===null?(elapsed?'Resume':'Run sweep'):'Pause'):'')+btn('change','change','Change','','Change'):''
- $('#safety').hidden=mode===1
+ if(mode===2){
+  const hasPrint=model.parts.some(p=>p.role==='print')
+  bar.innerHTML=(hasPrint?btn('bview-bed','printer','3D Printer simulation',buildView==='bed'?'on':'','Print bed'):'')+btn('bview-assembly','layers','Step-by-step parts assembly',buildView==='assembly'?'on':'','Assembly')+btn('bview-parts','cube','Inspect build parts',buildView==='parts'?'on':'','Parts')+'<i></i>'+btn('steps','list','Build steps','',tool==='steps'?'Steps':'Steps')
+ }
+ bottom.hidden=mode===2&&buildView==='parts'&&!hidden.size
+ if(mode===2&&buildView==='bed'){
+  const est=estimatePrint()
+  bottom.innerHTML='<div class="row playback">'+btn('printRestart','','Restart print','','Restart')+btn('printPlay',printPlaying?'pause':'play',printPlaying?'Pause print simulation':'Play print simulation','','')+'<input id="printScrub" aria-label="Print layer progress" type="range" min="0" max="1000" value="'+Math.round(printProgress*1000)+'"><span id="printLayer"></span><select id="printSpeed" aria-label="Simulation speed">'+[1,2,4].map(n=>'<option value="'+n+'" '+(n===printSpeed?'selected':'')+'>'+n+'×</option>').join('')+'</select></div><div class="row lower"><span id="printMeta"></span><button id="fitBed">Fit bed</button></div>'
+ }else if(mode===2&&buildView==='assembly'){
+  const cur=asmSteps[asmIndex]||{title:'Assembly'}
+  bottom.innerHTML=btn('asmPrev','prev','Previous step')+btn('asmPlay',asmPlaying?'pause':'play',asmPlaying?'Pause assembly':'Play assembly','','')+btn('asmNext','next','Next step')+'<span id="asmMeta">Step '+(asmIndex+1)+' / '+Math.max(1,asmSteps.length)+' · '+esc(cur.title)+'</span>'+btn('asmRestart','','Restart assembly','','Restart')
+ }else if(mode===2&&buildView==='parts'){
+  bottom.innerHTML=hidden.size?btn('showAllBuild','','Show all parts','','Show all parts'):''
+ }else{
+  bottom.innerHTML=mode===0?btn('pointer','pointer','Select')+btn('options2','down','Pointer tools','tiny')+btn('measure','measure','Measure')+btn('edit','edit','Edit by hand')+btn('change','change','Change','','Change'):mode===1?btn('restart','','Restart','','Restart')+(model.joint?btn('play',start===null?'play':'pause',start===null?(elapsed?'Resume':'Run sweep'):'Pause','',start===null?(elapsed?'Resume':'Run sweep'):'Pause'):'')+btn('change','change','Change','','Change'):''
+ }
+ $('#safety').hidden=mode===1||(mode===2&&buildView!=='parts')
  for(const k of ['views','explode','section','display','parts','edit','steps','rotate']){
   const b=$('#'+k);if(!b)continue
   b.classList.toggle('on',tool===k||(k==='explode'&&!!explosion)||(k==='section'&&section)||(k==='display'&&transparent))
   b.onclick=()=>openTool(k)
  }
+ click('bview-bed',()=>setBuildView('bed','steps'))
+ click('bview-assembly',()=>setBuildView('assembly','steps'))
+ click('bview-parts',()=>setBuildView('parts','parts'))
+ click('printPlay',togglePrintPlay)
+ click('printRestart',()=>{printPlaying=false;printProgress=0;refresh();bars();togglePrintPlay()})
+ click('fitBed',()=>fit())
+ if($('#printScrub'))$('#printScrub').oninput=e=>{printPlaying=false;printProgress=+e.target.value/1000;refresh();$('#printPlay').innerHTML=icon('play')}
+ if($('#printSpeed'))$('#printSpeed').onchange=e=>{printSpeed=+e.target.value}
+ click('asmPrev',()=>{asmPlaying=false;jumpAsm(asmIndex-1)})
+ click('asmNext',()=>{asmPlaying=false;jumpAsm(asmIndex+1)})
+ click('asmPlay',toggleAsmPlay)
+ click('asmRestart',()=>{asmPlaying=false;jumpAsm(0)})
+ click('showAllBuild',()=>{hidden.clear();refresh();bars();panel()})
+ if(mode===2&&buildView==='bed')updatePrinterSim()
  $('#pointer')?.classList.toggle('on',!measure&&tool!=='edit')
  $('#measure')?.classList.toggle('on',measure)
  click('pointer',()=>{measure=false;tool='';reset();bars();panel()})
@@ -732,12 +1102,17 @@ function restore(){
 }
 function switchMode(i){
  if(!model||busy)return
- closePop();mode=i;poseIndex=0;checking=false;clearProbe();start=null;elapsed=0;spin=false;stamp=0;controls.maxPolarAngle=mode===1?Math.PI*.465:Math.PI;restore()
- tool=i===2?'steps':'';stage.style.background=i===1?'radial-gradient(ellipse at 42% 58%,#29282580,#0b0b0bbe),repeating-linear-gradient(18deg,#1b1a19 0px,#201f1d 2px,#1c1c1b 5px)':''
+ closePop();mode=i;poseIndex=0;checking=false;clearProbe();start=null;elapsed=0;spin=false;stamp=0;printPlaying=false;asmPlaying=false;controls.maxPolarAngle=mode===1?Math.PI*.465:Math.PI;restore()
+ if(i===2){
+  buildView=model.parts.some(p=>p.role==='print')?'bed':'assembly'
+  printProgress=1;computeBedLayout();buildAssemblySteps();asmIndex=0;asmT=1
+  if(buildView==='bed')ensurePrinterScene()
+ }
+ tool=i===2?'steps':'';stage.style.background=i===1?'radial-gradient(ellipse at 42% 58%,#29282580,#0b0b0bbe),repeating-linear-gradient(18deg,#1b1a19 0px,#201f1d 2px,#1c1c1b 5px)':i===2&&buildView==='bed'?'radial-gradient(ellipse at 48% 54%,#202630,#0c0d10)':''
  $('#rotateHint').hidden=true
  if(i===1&&model.hasStudy&&!study)chooseRig(true)
  if(i===1&&!model.joint&&!model.hasStudy)tell('This assembly has no simulated joint. Drag to orbit.')
- bars();panel()
+ fit();refresh();bars();panel()
 }
 function play(){
  if(activeRig()){
@@ -762,6 +1137,7 @@ const size=v=>v.map(fmt).join(' × ')+' '+units()
 function unitMenu(){return '<label class="field">Units<select id="unit"><option>Metric</option><option>Imperial</option></select></label>'}
 function wireUnits(){if($('#unit')){$('#unit').selectedIndex=unit;$('#unit').onchange=e=>{unit=e.target.selectedIndex;panel()}}}
 function parts(){
+ if(mode===2){buildPartsPanel();return}
  const j=model.joint
  side.innerHTML=model.parts.map((p,i)=>'<div class="row part '+(selected===p.id?'sel ':'')+(expanded.has(p.id)?'open ':'')+(hidden.has(p.id)?'dim':'')+'" data-id="'+p.id+'"><button class="tiny" data-expand="'+i+'" aria-label="Details of '+esc(p.name)+'">'+icon('down')+'</button><button class="pick" data-pick="'+i+'"><i class="swatch" style="background:'+esc(p.color)+';margin:0"></i><span>'+esc(p.name)+'</span></button><small>'+esc(p.role==='print'?'Print':p.role==='buy'?'Buy':'Reference')+'</small><button class="eye icon" data-eye="'+i+'" aria-label="'+(hidden.has(p.id)?'Show ':'Hide ')+esc(p.name)+'">'+icon(hidden.has(p.id)?'off':'eye')+'</button></div>'+(expanded.has(p.id)?'<div class="partdata">'+line('Size',size(p.size))+line('Volume',(p.volume/1000).toFixed(2)+' cm³')+'<button class="menu" data-only="'+i+'">Isolate part</button></div>':'')).join('')+'<div class="stack">'+line('Total solid volume',(model.parts.reduce((a,p)=>a+p.volume,0)/1000).toFixed(1)+' cm³')+line('Overall size',size(bounds.getSize(new T.Vector3()).toArray()))+unitMenu()+'</div>'+(hidden.size?'<button id="all" class="menu">Show all</button>':'')+(j?'<hr><details open><summary><b>Joints</b> <small>1</small></summary><label class="field">'+esc(j.name)+'<input type="number" min="'+-j.limit+'" max="'+j.limit+'" id="yaw" value="'+angle+'">°</label></details>':'')+(mode===0?'<hr><button class="menu" id="dims">'+icon('edit')+' Edit dimensions</button>':'')
  bind('[data-expand]','expand',i=>{let id=model.parts[i].id;expanded.has(id)?expanded.delete(id):expanded.add(id);panel()})
@@ -781,9 +1157,15 @@ function dimensions(){
  click('undo',()=>{draft=null;panel()})
 }
 function thumb(ids,alpha=false){
- const shown=group.children.map(o=>o.visible),old=transparent,vis=[grid.visible,marks.visible,floor.visible]
- transparent=alpha;refresh();grid.visible=marks.visible=floor.visible=false
- group.children.forEach(o=>o.visible=ids.includes(o.name))
+ const shown=group.children.map(o=>o.visible),old=transparent,vis=[grid.visible,marks.visible,floor.visible,printerGroup.visible,asmGuideGroup.visible]
+ const prevPos=group.children.map(o=>o.position.clone()),prevRot=group.children.map(o=>o.rotation.z)
+ transparent=alpha;grid.visible=marks.visible=floor.visible=printerGroup.visible=asmGuideGroup.visible=false
+ group.children.forEach((o,i)=>{
+  o.visible=ids.includes(o.name);o.position.set(0,0,0);o.rotation.z=0
+  o.material.transparent=alpha;o.material.opacity=alpha?.31:1;o.material.depthWrite=!alpha
+  o.material.color.set(model.parts[i].color);o.material.emissive.set(0)
+  o.children[0].visible=edges;o.traverse(c=>{c.material.clippingPlanes=[]})
+ })
  const cam=camera.clone();cam.clearViewOffset();cam.left=-span*.82;cam.right=span*.82;cam.top=span*.82;cam.bottom=-span*.82;cam.zoom=1;cam.updateProjectionMatrix()
  const box=new T.Box3().setFromObject(group),at=box.getCenter(new T.Vector3())
  cam.position.copy(at).addScaledVector(new T.Vector3(.72,-1,.68),span*4);cam.lookAt(at)
@@ -793,7 +1175,8 @@ function thumb(ids,alpha=false){
  const bytes=new Uint8Array(224*180*4);renderer.readRenderTargetPixels(target,0,0,224,180,bytes);renderer.setRenderTarget(null);target.dispose()
  const ctx=out.getContext('2d'),img=ctx.createImageData(224,180)
  for(let j=0;j<180;j++)img.data.set(bytes.subarray(j*896,(j+1)*896),(179-j)*896)
- ctx.putImageData(img,0,0);transparent=old;refresh();[grid.visible,marks.visible,floor.visible]=vis;group.children.forEach((o,i)=>o.visible=shown[i])
+ ctx.putImageData(img,0,0);transparent=old;[grid.visible,marks.visible,floor.visible,printerGroup.visible,asmGuideGroup.visible]=vis
+ group.children.forEach((o,i)=>{o.visible=shown[i];o.position.copy(prevPos[i]);o.rotation.z=prevRot[i]});refresh()
  return out.toDataURL()
 }
 function panel(){
@@ -868,21 +1251,73 @@ canvas.onpointerup=e=>{
  }
 }
 
+function buildPartsPanel(){
+ const ps=model.parts,est=estimatePrint(),fillFrac=Math.min(1,.34+.66*(infillPct/100))
+ const renderGroup=(title,list,badgeTxt)=>{
+  if(!list.length)return ''
+  return '<div class="role-head"><span>'+esc(title)+'</span><span>'+esc(badgeTxt)+'</span></div>'+list.map(p=>{
+   const i=ps.indexOf(p),wG=(p.volume/1000)*est.mat.density*fillFrac
+   return '<div class="row part '+(selected===p.id?'sel ':'')+(expanded.has(p.id)?'open ':'')+(hidden.has(p.id)?'dim':'')+'" data-id="'+p.id+'"><button class="tiny" data-expand="'+i+'" aria-label="Details of '+esc(p.name)+'">'+icon('down')+'</button><button class="pick" data-pick="'+i+'"><i class="swatch" style="background:'+esc(p.color)+';margin:0"></i><span>'+esc(p.name)+'</span></button><small>'+(p.role==='print'?wG.toFixed(1)+' g':p.role==='buy'?'Buy':'Ref')+'</small><button class="eye icon" data-eye="'+i+'" aria-label="'+(hidden.has(p.id)?'Show ':'Hide ')+esc(p.name)+'">'+icon(hidden.has(p.id)?'off':'eye')+'</button></div>'+(expanded.has(p.id)?'<div class="partdata">'+line('Size',size(p.size))+line('Volume',(p.volume/1000).toFixed(2)+' cm³')+(p.role==='print'?line('Est. filament',wG.toFixed(1)+' g ('+est.mat.name+')'):'')+'<div class="row"><button class="soft" data-only="'+i+'">Isolate</button>'+(p.role==='print'?'<button class="soft" data-onbed="'+i+'">View on bed</button>':'')+'</div></div>':'')
+  }).join('')
+ }
+ const prints=ps.filter(p=>p.role==='print'),buys=ps.filter(p=>p.role==='buy'),refs=ps.filter(p=>p.role==='reference')
+ side.innerHTML='<h3>Build parts</h3>'+
+  renderGroup('3D Printable',prints,prints.length+' · ~'+est.massG.toFixed(1)+' g')+
+  renderGroup('Hardware / Buy',buys,buys.length+' items')+
+  renderGroup('Reference / Existing',refs,refs.length+' parts')+
+  '<div class="stack">'+line('Overall size',size(bounds.getSize(new T.Vector3()).toArray()))+unitMenu()+'</div>'+
+  (hidden.size?'<button id="all" class="menu">Show all parts</button>':'')+
+  (prints.length?'<hr><button id="goBed" class="white menu">'+icon('printer')+' Open 3D printer simulation</button>':'')+
+  '<button id="goAsm" class="menu">'+icon('layers')+' Open parts assembly</button>'
+ bind('[data-expand]','expand',i=>{let id=ps[i].id;expanded.has(id)?expanded.delete(id):expanded.add(id);panel()})
+ bind('[data-pick]','pick',i=>{select(ps[i].id)})
+ bind('[data-eye]','eye',i=>{let id=ps[i].id;hidden.has(id)?hidden.delete(id):hidden.add(id);refresh();bars();panel()})
+ bind('[data-only]','only',i=>{hidden.clear();ps.forEach((p,n)=>{if(n!==+i)hidden.add(p.id)});selected=ps[+i].id;refresh();bars();panel()})
+ bind('[data-onbed]','onbed',i=>{selected=ps[+i].id;setBuildView('bed','steps')})
+ click('all',()=>{hidden.clear();refresh();bars();panel()})
+ click('goBed',()=>setBuildView('bed','steps'))
+ click('goAsm',()=>setBuildView('assembly','steps'))
+ wireUnits()
+}
 function steps(){
- const ps=model.parts,prints=ps.filter(p=>p.role==='print'),others=ps.filter(p=>p.role!=='print')
- const image=parts=>'<img alt="" src="'+thumb(parts.map(p=>p.id))+'">'
- side.innerHTML='<div class="buildrow row"><div class="tile">'+icon('list')+'</div><div class="grow">What to buy<button id="copy" class="white">Copy list '+icon('down')+'</button></div><small>'+ps.filter(p=>p.role==='buy').length+' items</small></div>'+
- (prints.length?'<div class="buildrow active"><div class="row">'+image(prints)+'<div class="grow">Make the '+esc(prints[0].name.toLowerCase())+(prints.length>1?' and '+(prints.length-1)+' more':'')+'<div class="row"><button class="white" id="download">Download '+icon('down')+'</button><button id="how">How to print</button></div></div></div><div class="row stack"><span class="num">1</span><div><b>Print '+prints.length+' parts</b><p>'+prints.map(p=>esc(p.name)).join(', ')+'</p></div></div></div>':'')+
- (others.length?'<div class="row buildrow">'+image(others)+'<details class="grow"><summary>Other parts</summary>'+others.map(p=>line(p.name,p.role)).join('')+'</details></div>':'')+
- '<div class="row buildrow">'+image(ps)+'<details class="grow"><summary>Put it together</summary><ol>'+model.steps.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ol></details></div><button id="package" class="menu">'+icon('share')+'Download build ZIP</button>'
- click('download',()=>pop('share'));click('package',()=>download('download.zip'))
- click('copy',()=>copyText(ps.map(p=>p.role+' · '+p.name).join('\n')))
- click('how',()=>{popup.innerHTML='<h3>How to print</h3><p>Download the 3MF and open it in your slicer. Confirm the 256 mm bed, material, orientation, support and clearances. Slice and inspect each layer before printing.</p>'})
+ const ps=model.parts,prints=ps.filter(p=>p.role==='print'),others=ps.filter(p=>p.role!=='print'),buys=ps.filter(p=>p.role==='buy')
+ const image=list=>'<img alt="" src="'+thumb(list.map(p=>p.id))+'">'
+ const est=estimatePrint(),prof=getPrinter(),fits=bedLayout?bedLayout.fits:true
+ const printerCard=prints.length?(
+  '<div class="buildrow clickable '+(buildView==='bed'?'active':'')+'" id="cardPrint"><div class="row">'+image(prints)+'<div class="grow"><b>Make the '+esc(prints[0].name.toLowerCase())+(prints.length>1?' and '+(prints.length-1)+' more':'')+'</b><div class="row"><span class="'+(fits?'pill-ok':'pill-warn')+'">'+(fits?'Fits '+prof.bed[0]+'×'+prof.bed[1]+' mm':'Exceeds bed')+'</span></div><div class="row"><button class="white" id="download">Download '+icon('down')+'</button><button id="simPrint">'+(buildView==='bed'?'Simulate print':'View bed')+'</button><button id="how">Guide</button></div></div></div>'+
+  (buildView==='bed'?(
+   '<div class="stack"><label class="field">Printer<select id="printerSel">'+getPrinters().map(p=>'<option value="'+p.id+'" '+(p.id===printerId?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+   '<label class="field">Material<select id="matSel">'+Object.entries(MATERIALS).map(([k,m])=>'<option value="'+k+'" '+(k===printMat?'selected':'')+'>'+m.name+' ('+m.temp+')</option>').join('')+'</select></label>'+
+   '<div class="row"><label class="field grow">Layer<select id="layerSel">'+[.12,.16,.2,.28].map(v=>'<option value="'+v+'" '+(v===layerH?'selected':'')+'>'+v.toFixed(2)+' mm</option>').join('')+'</select></label><label class="field grow">Infill<select id="infillSel">'+[15,20,40,100].map(v=>'<option value="'+v+'" '+(v===infillPct?'selected':'')+'>'+v+'%</option>').join('')+'</select></label></div>'+
+   '<div class="statgrid"><div class="stat"><small>Est. filament</small><b>'+est.massG.toFixed(1)+' g · '+est.filamentM.toFixed(1)+' m</b></div><div class="stat"><small>Est. print time</small><b>~'+est.timeStr+'</b></div><div class="stat"><small>Layers</small><b>'+est.totalLayers+' ('+est.maxZ.toFixed(1)+' mm)</b></div><div class="stat"><small>Plate footprint</small><b>'+(bedLayout?bedLayout.footprint[0].toFixed(0)+'×'+bedLayout.footprint[1].toFixed(0):'0×0')+' mm</b></div></div></div>'
+  ):'<div class="row stack"><span class="num">1</span><div><b>Print '+prints.length+' parts</b><p>'+prints.map(p=>esc(p.name)).join(', ')+'</p></div></div>')+
+  '</div>'):''
+ const asmCard='<div class="buildrow clickable '+(buildView==='assembly'?'active':'')+'" id="cardAsm"><div class="row">'+image(ps)+'<div class="grow"><b>Put it together</b><small>'+(asmSteps.length)+' interactive assembly steps</small><div class="row"><button class="'+(buildView==='assembly'?'white':'soft')+'" id="openAsm">'+(buildView==='assembly'?(asmPlaying?'Pause':'Play assembly'):'Animate assembly')+'</button></div></div></div>'+
+  (buildView==='assembly'?'<div class="stack">'+asmSteps.map((s,idx)=>'<button class="asm-step '+(idx===asmIndex?'on':idx<asmIndex?'done':'')+'" data-asm="'+idx+'"><span class="num">'+(idx+1)+'</span><div class="grow"><b>'+esc(s.title)+'</b><small>'+esc(s.note)+'</small></div></button>').join('')+'</div>':'<ol>'+model.steps.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ol>')+'</div>'
+ side.innerHTML=printerCard+asmCard+
+  '<div class="buildrow row"><div class="tile">'+icon('list')+'</div><div class="grow"><b>What to buy</b><div class="row"><button id="copy" class="soft">Copy BOM '+icon('down')+'</button></div></div><small>'+buys.length+' items</small></div>'+
+  (others.length?'<div class="row buildrow clickable" id="cardParts">'+image(others)+'<div class="grow"><b>Parts list ('+ps.length+')</b><small>'+prints.length+' print · '+buys.length+' buy · '+others.filter(p=>p.role==='reference').length+' ref</small></div></div>':'')+
+  '<button id="package" class="menu">'+icon('share')+'Download build ZIP ('+prof.bed[0]+' mm bed)</button>'
+ click('download',e=>{e?.stopPropagation();pop('share')})
+ click('simPrint',e=>{e?.stopPropagation();if(buildView!=='bed')setBuildView('bed','steps');else{printProgress=0;printPlaying=true;printLastT=0;refresh();bars()}})
+ click('openAsm',e=>{e?.stopPropagation();if(buildView!=='assembly')setBuildView('assembly','steps');else toggleAsmPlay()})
+ click('cardPrint',e=>{if(!e.target.closest('button,select,input')&&buildView!=='bed')setBuildView('bed','steps')})
+ click('cardAsm',e=>{if(!e.target.closest('button,select,input')&&buildView!=='assembly')setBuildView('assembly','steps')})
+ click('cardParts',()=>setBuildView('parts','parts'))
+ if($('#printerSel'))$('#printerSel').onchange=e=>{printerId=e.target.value;computeBedLayout();ensurePrinterScene();fit();refresh();bars();panel()}
+ if($('#matSel'))$('#matSel').onchange=e=>{printMat=e.target.value;updatePrinterSim();panel()}
+ if($('#layerSel'))$('#layerSel').onchange=e=>{layerH=+e.target.value;updatePrinterSim();panel()}
+ if($('#infillSel'))$('#infillSel').onchange=e=>{infillPct=+e.target.value;updatePrinterSim();panel()}
+ bind('[data-asm]','asm',idx=>{asmPlaying=false;jumpAsm(+idx)})
+ click('package',()=>download('download.zip'))
+ click('copy',()=>copyText(ps.map(p=>p.role+' · '+p.name+' ('+size(p.size)+')').join('\n')))
+ click('how',e=>{e?.stopPropagation();popup.innerHTML='<h3>How to print</h3><p>Download the 3MF packed for <b>'+esc(prof.name)+'</b> ('+prof.bed.join(' × ')+' mm) and open it in Bambu Studio or OrcaSlicer. Confirm material ('+est.mat.name+'), '+layerH.toFixed(2)+' mm layer height, '+infillPct+'% infill, supports and clearances before printing.</p>'})
 }
 async function download(file){
  closePop();tell('Preparing export…',0)
  try{
-  const r=await fetch(file);if(!r.ok)throw Error((await r.json()).error)
+  const query=['download.zip','plate.3mf','parts.zip'].includes(file)?'?printer='+encodeURIComponent(printerId):''
+  const r=await fetch(file+query);if(!r.ok)throw Error((await r.json()).error)
   const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=file==='download.zip'?'benchform-v'+model.versions.length+'.zip':file;a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),10000);tell('Download started')
  }catch(e){tell(e.message)}
@@ -927,7 +1362,11 @@ window.addEventListener('keydown',e=>{
  if(!model)return
  if(e.key==='Escape'){closePop();measure=false;tool='';reset();bars();panel();return}
  if(!model||e.altKey||e.metaKey||e.ctrlKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return
- if(e.code==='Space'&&mode===1&&!e.target.closest('button')){e.preventDefault();play();return}
+ if(e.code==='Space'&&!e.target.closest('button')){
+  if(mode===1){e.preventDefault();play();return}
+  if(mode===2&&buildView==='bed'){e.preventDefault();togglePrintPlay();return}
+  if(mode===2&&buildView==='assembly'){e.preventDefault();toggleAsmPlay();return}
+ }
  const k=e.key.toLowerCase()
  if(k==='f')fitCurrent()
  if(k==='4')fit()
@@ -937,8 +1376,29 @@ window.addEventListener('keydown',e=>{
 function pose(){if($('#angle')){$('#angle').textContent=angle.toFixed(1)+'°';$('#yaw').value=angle}refresh()}
 
 renderer.setAnimationLoop(t=>{
- if(!pending&&start===null&&!spin)return
+ const animAsm=mode===2&&buildView==='assembly'&&(asmPlaying||asmT<1)
+ const animPrint=mode===2&&buildView==='bed'&&printPlaying
+ if(!pending&&start===null&&!spin&&!animAsm&&!animPrint)return
  const wasPending=pending;pending=false
+ if(animPrint){
+  const dt=printLastT?Math.min(60,t-printLastT):16;printLastT=t
+  printProgress=Math.min(1,printProgress+(dt/8500)*printSpeed)
+  if(printProgress>=1){printPlaying=false;bars()}
+  refresh()
+ }else if(animAsm){
+  const dt=asmLastT?Math.min(60,t-asmLastT):16;asmLastT=t
+  if(asmT<1){
+   asmT=Math.min(1,asmT+dt/950)
+   refresh()
+  }else if(asmPlaying){
+   asmHold+=dt
+   if(asmHold>=800){
+    asmHold=0
+    if(asmIndex<asmSteps.length-1){asmIndex++;asmT=asmIndex===asmSteps.length-1?1:0;bars();panel();refresh()}
+    else{asmPlaying=false;bars()}
+   }
+  }
+ }
  if(start!==null&&activeRig()){
   elapsed=Math.max(0,t-start)*runSpeed
   if(elapsed>=6000){
