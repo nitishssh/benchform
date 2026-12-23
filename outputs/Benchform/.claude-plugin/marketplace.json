@@ -7,13 +7,13 @@
     "description": "Local parametric 3D CAD studio with ECAD/tscircuit PCB verification, multi-joint MuJoCo dynamics, GeoSpec checks, 3D printer bed simulation, animated assembly, and STEP/3MF/STL exports."
   },
   "description": "Local parametric 3D CAD studio with ECAD/tscircuit PCB verification, multi-joint MuJoCo dynamics, GeoSpec checks, 3D printer bed simulation, animated assembly, and STEP/3MF/STL exports.",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "plugins": [
     {
       "name": "benchform",
       "source": "./plugins/benchform",
       "description": "Local parametric CAD studio with live reload, ECAD/tscircuit PCB verification and 2D/3D board inspector, multi-joint MuJoCo dynamics with OCCT swept-pose checks, rig.json GeoSpec verification, MCP server, 3D printer slicing simulation, animated assembly, and STEP/3MF/STL exports.",
-      "version": "0.8.5",
+      "version": "0.8.6",
       "author": {
         "name": "Benchform Local"
       },
