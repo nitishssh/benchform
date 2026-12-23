@@ -65,7 +65,7 @@ Use the four-corner button beside Share to enter full screen. Press `Esc` to clo
 - **Checks (`C`)** in the header shows exact OCCT B-Rep GeoSpec status (`Passed`, `N issues`, or amber warnings for stale PCB facts). Select an issue to highlight parts, jump to a swept-joint clash pose, toggle persistent 3D overlays (thin-wall pins, keep-out boxes), or copy a ready-to-paste fix prompt for your coding agent.
 - **PCB (`B`)** appears automatically on projects with PCB facts or `rig.json` board definitions. View the ECAD-agnostic 2D mechanical outline + mounting holes + keep-outs, toggle the compiled `pcb.svg` copper view, open the **Expand 2D** zoomable modal, or toggle the 3D `pcb.glb` board mesh inside the enclosure (auto X-raying housing shells and hiding placeholder `pcb_board` blocks).
 - **Try it** opens a 3D workbench with multi-joint FK sliders (`°` for hinges, `mm` for slides), MuJoCo dynamics playback, and optional local `motion.bin` pose replays. Add `--workshop` to launch directly into Try it.
-- **Build it** offers **Print bed** (textured PEI plate, printer profiles including custom `print.bedMm`, async `GET /slice` telemetry via external OrcaSlicer CLI or analytical fallback, and layer-by-layer printing simulation), **Assembly** (step-by-step animated seating), and **Parts** (Print / Buy / Reference explorer). Export STEP, 3MF, per-part STLs, or the full build ZIP.
+- **Build it** starts from the printer, material, layer height and infill in `rig.json`. It offers **Print bed** (textured PEI plate, printer profiles including custom `print.bedMm`, async `GET /slice` telemetry via external OrcaSlicer CLI or analytical fallback, and layer-by-layer printing simulation), **Assembly** (step-by-step animated seating), and **Parts** (Print / Buy / Reference explorer). Export STEP, 3MF, per-part STLs, or the full build ZIP.
 
 ## CLI Flags
 
@@ -74,13 +74,13 @@ Use the four-corner button beside Share to enter full screen. Press `Esc` to clo
 - `--workshop` — launch directly into **Try it**
 - `--geospec` — print exact GeoSpec JSON report to stdout and exit (`0` pass / `1` fail)
 - `--verify-pcb` — compile `pcb/*.tsx` via the isolated Node sidecar, write `.benchform/pcb-facts.json`, print JSON, and exit
-- `--printer <id>` — set default printer profile (`bambu_a1`, `bambu_a1_mini`, `prusa_mk4`, `voron_350`)
+- `--printer <id>` — set default printer profile (`bambu_a1`, `bambu_p1s`, `bambu_a1_mini`, `prusa_mk4`, `voron_350`)
 - `--export <out.zip>` — export STEP + 3MF + STLs + `build.json` headlessly
 - `--port <N>` / `--no-browser` — pin loopback port / suppress browser launch
 
 ## Developer Notes
 
-The modular Studio frontend lives in `assets/src/{state,joints,pcb,checks,workshop,printer,main}.js` and bundles to `assets/studio.js` via `npm run build` (`npm run watch` for live rebuilds). Run `npm run check` and `npm run test:ui` from the Benchform workspace root to execute the full backend, GeoSpec, PCB, MCP, packaging, and Playwright verification suites. Retain `THREE-LICENSE.txt`.
+The modular Studio frontend lives in `assets/src/{state,joints,pcb,checks,workshop,printer,a1,main}.js` and bundles to `assets/studio.js` via `npm run build` (`npm run watch` for live rebuilds). Run `npm run check` and `npm run test:ui` from the Benchform workspace root to execute the full backend, GeoSpec, PCB, MCP, packaging, and Playwright verification suites. Retain `THREE-LICENSE.txt`.
 
 ## Try it on the workbench
 

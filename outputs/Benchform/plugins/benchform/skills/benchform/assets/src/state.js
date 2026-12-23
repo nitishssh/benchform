@@ -180,6 +180,7 @@ export const S = {
   buildView: 'bed',
   printerId: 'bambu_a1',
   printMat: 'pla',
+  rigPrint: {},
   layerH: 0.2,
   infillPct: 20,
   printProgress: 1,
@@ -192,6 +193,10 @@ export const S = {
   sliceError: null,
   sliceAbort: null,
   builtPrinterKey: '',
+  bedObj: null,
+  bedSlideY: null, // nozzle Y on printers whose bed moves in Y, else null
+  spoolObj: null,
+  feedTube: null,
   zCarriageObj: null,
   gantryObj: null,
   headObj: null,

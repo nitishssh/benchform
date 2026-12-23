@@ -29,6 +29,7 @@ REQUIRED_FILES = [
     "plugins/benchform/skills/benchform/assets/model.py",
     "plugins/benchform/skills/benchform/assets/src/main.js",
     "plugins/benchform/skills/benchform/assets/src/trial.js",
+    "plugins/benchform/skills/benchform/assets/src/a1.js",
     "plugins/benchform/skills/benchform/scripts/try_scene.py",
     "plugins/benchform/skills/benchform/scripts/reachy_live.py",
     "plugins/benchform/skills/benchform/assets/src/reachy.js",

@@ -6,7 +6,7 @@ import { anyJointMoved, applyJointPoseToMesh, getJoints, hasJoints, renderJointS
 import { applyPcbClipping, clearPcb3d, ensurePcb3d, hasPcb, pcbPanel } from './pcb.js'
 import { checksPanel, issueList, loadChecks, openChecks, paintChecks, rebuildGeoSpecMarks } from './checks.js'
 import { activeRig, applyStudy, chooseRig, clearProbe, initWorkshopGroups, inspectHit, lightDesk, motionSettings, rigPanel, roomFacing, showWorkshop, workshop } from './workshop.js'
-import { assemblyPartStates, buildAssemblySteps, buildPartsPanel, computeBedLayout, ensurePrinterScene, fetchSlice, getPrinter, initBuildGroups, jumpAsm, setBuildView, steps, toggleAsmPlay, togglePrintPlay, updateAssemblyGuides, updatePrinterSim } from './printer.js'
+import { applyPrintSettings, assemblyPartStates, buildAssemblySteps, buildPartsPanel, computeBedLayout, ensurePrinterScene, fetchSlice, getPrinter, initBuildGroups, jumpAsm, setBuildView, steps, toggleAsmPlay, togglePrintPlay, updateAssemblyGuides, updatePrinterSim } from './printer.js'
 
 import { initTrial, resetTrial, applyTrial, tryExtras, trialBar, trialSettings, playTrial, tickTrial, restartTrial, dismissGuide, moveTrial } from './trial.js'
 
@@ -34,7 +34,7 @@ function frame() {
     extent = S.span * Math.max((activeRig() ? [3.35, 2.49, 2.9, 6.09] : [3.05, 1.74, 2.66, 6.09])[S.deskView], [4.4, activeRig() ? 1.28 : 1.94, 3.98, 8.85][S.deskView] / available)
   } else if (S.mode === 2 && S.buildView === 'bed') {
     const [bx, by] = getPrinter().bed
-    extent = (Math.max(bx, by) * 1.46) / Math.min(1, available)
+    extent = getPrinter().id === 'bambu_a1' ? Math.max(bx, by) * Math.max(2.72, 2.6 / available) : (Math.max(bx, by) * 1.46) / Math.min(1, available)
   } else {
     const extra = S.mode === 2 && S.buildView === 'assembly' ? 0.32 : S.explodeCurrent * 0.006
     extent = (S.span * (1.6 + extra)) / Math.min(1, available)
@@ -51,8 +51,9 @@ function fit(i = 0, immediate = false) {
     S.camera.up.set(0, 0, 1)
     const [bx, by, bz] = getPrinter().bed
     const maxZ = S.bedLayout?.maxZ || 20
-    const focal = new T.Vector3(bx / 2, by / 2, Math.min(bz * 0.22, Math.max(18, maxZ * 0.75)))
-    const dir = new T.Vector3(0.62, -1, 0.62).normalize()
+    const a1 = getPrinter().id === 'bambu_a1'
+    const focal = a1 ? new T.Vector3(bx / 2 + 38, by / 2, bz * 0.36) : new T.Vector3(bx / 2, by / 2, Math.min(bz * 0.22, Math.max(18, maxZ * 0.75)))
+    const dir = new T.Vector3(a1 ? -0.5 : 0.62, -1, a1 ? 0.5 : 0.62).normalize()
     animateCamera(focal.clone().addScaledVector(dir, Math.max(bx, by) * 4.5), focal, 1, immediate ? 0 : 440); return
   }
   const d = [[0.72, -1, 0.68], [0, -0.0001, 1], [0, -1, 0.0001], [1, 0, 0.0001]][i]
@@ -113,8 +114,9 @@ function refresh() {
   if (S.mode === 1) lightDesk(); showWorkshop()
   if (inBed) {
     ensurePrinterScene()
-    const [bx, by, bz] = getPrinter().bed, bs = Math.max(bx, by)
+    const [bx, by, bz] = getPrinter().bed, a1 = getPrinter().id === 'bambu_a1', bs = Math.max(bx, by) * (a1 ? 1.8 : 1)
     S.sun.position.set(bx * 0.12, -by * 0.55, bz * 1.45); S.sun.target.position.set(bx / 2, by / 2, 0)
+    if (a1) S.sun.position.sub(S.sun.target.position).multiplyScalar(1.9).add(S.sun.target.position) // clear the taller frame
     Object.assign(S.sun.shadow.camera, { left: -bs * 0.9, right: bs * 0.9, bottom: -bs * 0.9, top: bs * 0.9, near: bs * 0.1, far: bs * 4 })
     S.sun.shadow.normalBias = bs * 0.0022; S.sun.shadow.camera.updateProjectionMatrix()
   } else {
@@ -240,7 +242,8 @@ function draw() {
   $('#test').hidden = !hasJoints() && !S.model.hasStudy
   if (S.showPcb3d && hasPcb()) ensurePcb3d()
   S.sliceReport = null
-  computeBedLayout(); buildAssemblySteps()
+  applyPrintSettings(); computeBedLayout(); buildAssemblySteps()
+  if (S.mode === 2 && S.buildView === 'bed') { ensurePrinterScene(); fetchSlice(false) }
   loadChecks()
   fit(0, !S.cameraReady); refresh(); bars(); panel()
 }
@@ -744,7 +747,7 @@ function init() {
     }
     if (animPrint) {
       const dt = S.printLastT ? Math.min(60, t - S.printLastT) : 16; S.printLastT = t
-      S.printProgress = Math.min(1, S.printProgress + (dt / 14000) * S.printSpeed)
+      S.printProgress = Math.min(1, S.printProgress + (dt / (S.bedSlideY === null ? 14000 : 28000)) * S.printSpeed)
       if (S.printProgress >= 1) { S.printPlaying = false; bars() }
       refresh()
     } else if (animAsm) {

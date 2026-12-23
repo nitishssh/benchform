@@ -825,8 +825,13 @@ class ModelSession:
             res = self.ensure_result()
             eff_rig = self.effective_rig(res[0])
             pcb_info = eff_rig.get("pcb") or {}
+            print_settings, profile = gs.print_settings(eff_rig)
+            printers = res[0]["printers"]
+            if profile["id"] not in PRINTER_PROFILES:
+                printers = [profile, *printers]
             payload = dict(
-                res[0],
+                {**res[0], "printers": printers},
+                print=print_settings,
                 versions=self.versions,
                 hasStudy=self.has_study(),
                 hasReachy=self.has_reachy(),

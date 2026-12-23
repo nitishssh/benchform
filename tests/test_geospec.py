@@ -433,5 +433,38 @@ console.log(JSON.stringify(out));
         self.assertTrue(report_skip["passed"], report_skip)
 
 
+class PrintSettingsTests(unittest.TestCase):
+    def session(self, td: str, print_rig: dict) -> studio.ModelSession:
+        root = Path(td)
+        (root / "rig.json").write_text(json.dumps({"print": print_rig}), encoding="utf8")
+        return studio.ModelSession(root, demo=True)
+
+    def test_scene_print_settings_follow_rig(self) -> None:
+        rig = {"printer": "bambu_a1_mini", "material": "PETG", "layerHeightMm": 0.15, "infillPct": 25}
+        with tempfile.TemporaryDirectory() as td:
+            scene = self.session(td, rig).scene_payload()
+        self.assertEqual(scene["print"], {**rig, "material": "petg", "warnings": []})
+        self.assertEqual([p["id"] for p in scene["printers"]], list(gs.PRINTER_PROFILES))
+
+    def test_custom_bed_is_offered_and_selected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            session = self.session(td, {"bedMm": [300, 200, 150]})
+            scene = session.scene_payload()
+            sliced = session.slice_payload(printer=scene["print"]["printer"])
+        self.assertEqual(scene["print"]["printer"], "custom")
+        self.assertEqual(scene["printers"][0]["bed"], [300.0, 200.0, 150.0])
+        self.assertEqual(sliced["printer"], scene["printers"][0])
+
+    def test_invalid_values_open_with_warnings_but_do_not_slice(self) -> None:
+        bad = {"printer": "nope", "material": ["x"], "layerHeightMm": 0, "infillPct": 140}
+        with tempfile.TemporaryDirectory() as td:
+            session = self.session(td, bad)
+            settings = session.scene_payload()["print"]
+            self.assertRaises(ValueError, session.slice_payload)
+        self.assertEqual(len(settings.pop("warnings")), 4)
+        self.assertEqual(settings, {k: gs.DEFAULT_RIG["print"][k] for k in bad})
+        self.assertEqual(gs.print_settings({"print": None})[0]["warnings"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

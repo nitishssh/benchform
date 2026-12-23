@@ -1,9 +1,11 @@
 import * as T from 'three'
 import { S, actions, $, bind, click, copyText, dispose, easeInOutQuart, easeOutCubic, esc, icon, invalidate, line, size, unitMenu, wireUnits } from './state.js'
 import { getJoints } from './joints.js'
+import { buildA1, feedA1 } from './a1.js'
 
 const FALLBACK_PRINTERS = [
-  { id: 'bambu_a1', name: 'Bambu Lab A1 / P1S / X1C', bed: [256, 256, 256] },
+  { id: 'bambu_a1', name: 'Bambu Lab A1', bed: [256, 256, 256] },
+  { id: 'bambu_p1s', name: 'Bambu Lab P1S / X1C', bed: [256, 256, 256] },
   { id: 'bambu_a1_mini', name: 'Bambu Lab A1 mini', bed: [180, 180, 180] },
   { id: 'prusa_mk4', name: 'Prusa MK4S', bed: [250, 210, 220] },
   { id: 'voron_350', name: 'Voron 2.4 350', bed: [350, 350, 350] },
@@ -23,6 +25,17 @@ export function initBuildGroups() {
   S.asmGuideGroup.visible = false
   S.scene.add(S.printerGroup, S.asmGuideGroup)
 }
+
+// Start from rig.json, then keep on-screen choices until the matching rig.json value itself changes
+export function applyPrintSettings() {
+  const next = S.model.print || {}
+  for (const [key, field] of [['printer', 'printerId'], ['material', 'printMat'], ['layerHeightMm', 'layerH'], ['infillPct', 'infillPct']]) {
+    if (next[key] !== undefined && next[key] !== S.rigPrint[key]) S[field] = next[key]
+  }
+  S.rigPrint = next
+}
+
+const withCurrent = (list, v) => [...new Set([...list, v])].sort((a, b) => a - b)
 
 export function getPrinters() {
   return S.model?.printers?.length ? S.model.printers : FALLBACK_PRINTERS
@@ -121,7 +134,8 @@ export function ensureToolpaths() {
   if (S.toolpathCache && S.toolpathKey === key) return S.toolpathCache
   S.toolpathKey = key
   const maxZ = S.bedLayout.maxZ, est = estimatePrint()
-  const nSlices = Math.min(64, Math.max(1, est.totalLayers))
+  // The A1 traces fewer, slower slices: its bed would otherwise shake instead of slide
+  const nSlices = Math.min(S.bedSlideY === null ? 64 : 12, Math.max(1, est.totalLayers))
   const infillStep = Math.max(2.6, 11.5 - S.infillPct * 0.085)
   const layers = []
   for (let L = 0; L < nSlices; L++) {
@@ -264,10 +278,47 @@ export function estimatePrint() {
   return { mat, totalLayers, massG, filamentM, minutes, timeStr: hrs ? hrs + 'h ' + mins + 'm' : mins + ' min', maxZ, backend: 'benchform-analytical', orcaError: null }
 }
 
+// Put the nozzle at (x, y, z) in bed coordinates using the axes this printer really moves
+function moveNozzle(x, y, z) {
+  const slide = S.bedSlideY === null ? 0 : S.bedSlideY - y
+  S.bedObj.position.y = slide
+  S.zCarriageObj.position.set(0, 0, z); S.gantryObj.position.set(0, S.bedSlideY ?? y, 0); S.headObj.position.set(x, 0, 0)
+  for (const o of S.group.children) {
+    const off = S.bedLayout.offsets[o.name]
+    if (off) o.position.y = off[1] + slide
+  }
+  if (S.feedTube) feedA1(S.bedLayout.bed, x, z)
+}
+
+// Generic gantry printer: the head carries X and Y above a fixed bed
+function buildFrame([bx, by, bz], addBox) {
+  const cage = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(bx, by, bz)), new T.LineBasicMaterial({ color: 0xffac69, transparent: true, opacity: 0.22 }))
+  cage.position.set(bx / 2, by / 2, bz / 2); S.printerGroup.add(cage)
+  const colH = bz + 34
+  for (const sideX of [-16, bx + 16]) {
+    addBox(14, 18, colH, sideX, by * 0.52, colH / 2 - 12, 0x252a30, 0.55, 0.38)
+    const screw = new T.Mesh(new T.CylinderGeometry(3.2, 3.2, colH - 16, 12), new T.MeshStandardMaterial({ color: 0xa8b3bc, metalness: 0.75, roughness: 0.28 }))
+    screw.rotation.x = Math.PI / 2; screw.position.set(sideX + (sideX < 0 ? 10 : -10), by * 0.52, colH / 2 - 12); S.printerGroup.add(screw)
+  }
+  addBox(bx + 46, 18, 14, bx / 2, by * 0.52, bz + 22, 0x252a30, 0.55, 0.38)
+  addBox(bx + 46, by + 34, 12, bx / 2, by / 2, -16, 0x191d22, 0.35, 0.55)
+  for (const sideX of [-12, bx + 12]) {
+    addBox(8, by + 24, 8, sideX, by / 2, 34, 0x2e353d, 0.55, 0.38, S.zCarriageObj)
+    addBox(3, by + 16, 3, sideX + (sideX < 0 ? 4.5 : -4.5), by / 2, 34, 0xb8c3cc, 0.8, 0.24, S.zCarriageObj)
+  }
+  S.gantryObj = new T.Group(); S.zCarriageObj.add(S.gantryObj)
+  addBox(bx + 26, 10, 12, bx / 2, 0, 34, 0x343b43, 0.6, 0.35, S.gantryObj)
+  addBox(bx + 20, 4, 4, bx / 2, -6, 34, 0xc2ccd4, 0.8, 0.25, S.gantryObj)
+  S.headObj = new T.Group(); S.gantryObj.add(S.headObj)
+  addBox(24, 22, 28, 0, 0, 28, 0x2b323b, 0.25, 0.48, S.headObj)
+  addBox(26, 6, 5, 0, -10, 34, 0xf29960, 0.1, 0.3, S.headObj)
+  addBox(14, 14, 8, 0, 0, 12, 0x9ea8b0, 0.75, 0.3, S.headObj)
+}
+
 export function ensurePrinterScene() {
-  const prof = getPrinter()
-  if (S.builtPrinterKey === prof.id && S.printerGroup.children.length) return
-  dispose(S.printerGroup); S.builtPrinterKey = prof.id
+  const prof = getPrinter(), key = prof.id + ':' + prof.bed.join('x')
+  if (S.builtPrinterKey === key && S.printerGroup.children.length) return
+  dispose(S.printerGroup); S.builtPrinterKey = key
   const [bx, by, bz] = prof.bed
   const c = document.createElement('canvas'); c.width = 1024; c.height = 1024
   const ctx = c.getContext('2d')
@@ -295,53 +346,36 @@ export function ensurePrinterScene() {
     const m = new T.Mesh(new T.BoxGeometry(w, d, h), color.isMaterial ? color : new T.MeshStandardMaterial({ color, metalness, roughness }))
     m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m
   }
-  addBox(bx + 14, by + 14, 7, bx / 2, by / 2, -5.5, 0x272b30, 0.45, 0.45)
-  addBox(bx, by, 2, bx / 2, by / 2, -1, 0x3a3226, 0.35, 0.5)
+  S.bedSlideY = prof.id === 'bambu_a1' ? by / 2 : null; S.spoolObj = S.feedTube = null
+  S.bedObj = new T.Group(); S.zCarriageObj = new T.Group(); S.printerGroup.add(S.bedObj, S.zCarriageObj)
+  const lip = S.bedSlideY === null ? 14 : 4
+  addBox(bx + lip, by + lip, 7, bx / 2, by / 2, -5.5, 0x272b30, 0.45, 0.45, S.bedObj)
+  addBox(bx, by, 2, bx / 2, by / 2, -1, 0x3a3226, 0.35, 0.5, S.bedObj)
   const peiTop = new T.Mesh(new T.PlaneGeometry(bx, by), new T.MeshStandardMaterial({ map: peiTex, roughness: 0.62, metalness: 0.22 }))
-  peiTop.position.set(bx / 2, by / 2, 0.05); peiTop.receiveShadow = true; S.printerGroup.add(peiTop)
-  addBox(46, 12, 2.2, bx / 2, -6, -1, 0x2b251c, 0.3, 0.55)
-  for (const cx of [10, bx - 10]) for (const cy of [10, by - 10]) addBox(12, 12, 2.5, cx, cy, -8.2, 0x555c63, 0.5, 0.4)
-  const cage = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(bx, by, bz)), new T.LineBasicMaterial({ color: 0xffac69, transparent: true, opacity: 0.22 }))
-  cage.position.set(bx / 2, by / 2, bz / 2); S.printerGroup.add(cage)
-  const colH = bz + 34
-  for (const sideX of [-16, bx + 16]) {
-    addBox(14, 18, colH, sideX, by * 0.52, colH / 2 - 12, 0x252a30, 0.55, 0.38)
-    const screw = new T.Mesh(new T.CylinderGeometry(3.2, 3.2, colH - 16, 12), new T.MeshStandardMaterial({ color: 0xa8b3bc, metalness: 0.75, roughness: 0.28 }))
-    screw.rotation.x = Math.PI / 2; screw.position.set(sideX + (sideX < 0 ? 10 : -10), by * 0.52, colH / 2 - 12); S.printerGroup.add(screw)
-  }
-  addBox(bx + 46, 18, 14, bx / 2, by * 0.52, bz + 22, 0x252a30, 0.55, 0.38)
-  addBox(bx + 46, by + 34, 12, bx / 2, by / 2, -16, 0x191d22, 0.35, 0.55)
-  S.zCarriageObj = new T.Group(); S.printerGroup.add(S.zCarriageObj)
-  for (const sideX of [-12, bx + 12]) {
-    addBox(8, by + 24, 8, sideX, by / 2, 34, 0x2e353d, 0.55, 0.38, S.zCarriageObj)
-    addBox(3, by + 16, 3, sideX + (sideX < 0 ? 4.5 : -4.5), by / 2, 34, 0xb8c3cc, 0.8, 0.24, S.zCarriageObj)
-  }
-  S.gantryObj = new T.Group(); S.zCarriageObj.add(S.gantryObj)
-  addBox(bx + 26, 10, 12, bx / 2, 0, 34, 0x343b43, 0.6, 0.35, S.gantryObj)
-  addBox(bx + 20, 4, 4, bx / 2, -6, 34, 0xc2ccd4, 0.8, 0.25, S.gantryObj)
-  S.headObj = new T.Group(); S.gantryObj.add(S.headObj)
-  addBox(24, 22, 28, 0, 0, 28, 0x2b323b, 0.25, 0.48, S.headObj)
-  addBox(26, 6, 5, 0, -10, 34, 0xf29960, 0.1, 0.3, S.headObj)
-  addBox(14, 14, 8, 0, 0, 12, 0x9ea8b0, 0.75, 0.3, S.headObj)
+  peiTop.position.set(bx / 2, by / 2, 0.05); peiTop.receiveShadow = true; S.bedObj.add(peiTop)
+  addBox(46, 12, 2.2, bx / 2, -6, -1, 0x2b251c, 0.3, 0.55, S.bedObj)
+  for (const cx of [10, bx - 10]) for (const cy of [10, by - 10]) addBox(12, 12, 2.5, cx, cy, -8.2, 0x555c63, 0.5, 0.4, S.bedObj)
+  if (S.bedSlideY !== null) buildA1(prof.bed, addBox)
+  else buildFrame(prof.bed, addBox)
   const nozzle = new T.Mesh(new T.ConeGeometry(3.2, 7, 14), new T.MeshStandardMaterial({ color: 0xd9a148, metalness: 0.85, roughness: 0.25 }))
   nozzle.rotation.x = -Math.PI / 2; nozzle.position.set(0, 0, 3.5); S.headObj.add(nozzle)
   S.nozzleRing = new T.Mesh(new T.TorusGeometry(2.6, 0.75, 8, 20), new T.MeshBasicMaterial({ color: 0xff9d3b }))
   S.nozzleRing.position.set(0, 0, 0.4); S.headObj.add(S.nozzleRing)
   S.nozzleLight = new T.PointLight(0xff9a3c, 0, 70, 2); S.nozzleLight.position.set(0, 0, 3); S.headObj.add(S.nozzleLight)
   S.hotTrail = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xff9838, transparent: true, opacity: 0.95 }))
-  S.hotTrail.renderOrder = 4; S.printerGroup.add(S.hotTrail)
+  S.hotTrail.renderOrder = 4; S.bedObj.add(S.hotTrail)
   S.travelLine = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffd6a0, transparent: true, opacity: 0.65 }))
-  S.travelLine.renderOrder = 5; S.printerGroup.add(S.travelLine)
+  S.travelLine.renderOrder = 5; S.bedObj.add(S.travelLine)
 }
 
 export function updatePrinterSim() {
   if (!S.bedLayout || !S.gantryObj || !S.headObj) return
   const [bx, by, bz] = S.bedLayout.bed, est = estimatePrint(), maxZ = Math.max(0.1, S.bedLayout.maxZ)
-  const parkZ = Math.min(bz - 34, Math.max(46, maxZ + 28)), parkY = by - 18, parkX = 22
+  const parkZ = Math.min(bz - 34, Math.max(46, maxZ + 28)), parkY = S.bedSlideY ?? by - 18, parkX = S.bedSlideY === null ? 22 : -12
   const layers = ensureToolpaths()
   if (S.printProgress >= 0.999 || !S.bedLayout.boxes.length || !layers?.length) {
     S.printCut.constant = maxZ + 2
-    S.zCarriageObj.position.set(0, 0, parkZ); S.gantryObj.position.set(0, parkY, 0); S.headObj.position.set(parkX, 0, 0)
+    moveNozzle(parkX, parkY, parkZ)
     if (S.nozzleRing) S.nozzleRing.visible = false
     if (S.nozzleLight) S.nozzleLight.intensity = 0
     if (S.hotTrail) S.hotTrail.visible = false
@@ -398,7 +432,7 @@ export function updatePrinterSim() {
       }
     }
   }
-  S.zCarriageObj.position.set(0, 0, nz); S.gantryObj.position.set(0, ny, 0); S.headObj.position.set(nx, 0, 0)
+  moveNozzle(nx, ny, nz)
   if (S.nozzleRing) { S.nozzleRing.visible = extruding; if (extruding) S.nozzleRing.scale.setScalar(0.86 + 0.2 * Math.sin(performance.now() * 0.028)) }
   if (S.nozzleLight) S.nozzleLight.intensity = extruding ? 320 : 45
   if (S.hotTrail) {
@@ -559,8 +593,9 @@ export function steps() {
       (S.buildView === 'bed'
         ? '<div class="stack"><label class="field">Printer<select id="printerSel">' + getPrinters().map(p => '<option value="' + p.id + '" ' + (p.id === S.printerId ? 'selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></label>' +
           '<label class="field">Material<select id="matSel">' + getMaterials().map(m => '<option value="' + m.id + '" ' + (m.id === S.printMat ? 'selected' : '') + '>' + esc(m.name) + ' (' + esc(m.temp) + ')</option>').join('') + '</select></label>' +
-          '<div class="row"><label class="field grow">Layer<select id="layerSel">' + [0.12, 0.16, 0.2, 0.28].map(v => '<option value="' + v + '" ' + (v === S.layerH ? 'selected' : '') + '>' + v.toFixed(2) + ' mm</option>').join('') + '</select></label><label class="field grow">Infill<select id="infillSel">' + [15, 20, 40, 100].map(v => '<option value="' + v + '" ' + (v === S.infillPct ? 'selected' : '') + '>' + v + '%</option>').join('') + '</select></label></div>' +
+          '<div class="row"><label class="field grow">Layer<select id="layerSel">' + withCurrent([0.12, 0.16, 0.2, 0.28], S.layerH).map(v => '<option value="' + v + '" ' + (v === S.layerH ? 'selected' : '') + '>' + (+v.toFixed(2) === v ? v.toFixed(2) : v) + ' mm</option>').join('') + '</select></label><label class="field grow">Infill<select id="infillSel">' + withCurrent([15, 20, 40, 100], S.infillPct).map(v => '<option value="' + v + '" ' + (v === S.infillPct ? 'selected' : '') + '>' + v + '%</option>').join('') + '</select></label></div>' +
           '<div class="statgrid' + (S.sliceLoading ? ' busy' : '') + '" aria-live="polite" aria-busy="' + S.sliceLoading + '"><div class="stat"><small>Est. filament</small><b>' + est.massG.toFixed(1) + ' g · ' + est.filamentM.toFixed(1) + ' m</b></div><div class="stat"><small>Est. print time</small><b>~' + est.timeStr + '</b></div><div class="stat"><small>Layers</small><b>' + est.totalLayers + ' (' + est.maxZ.toFixed(1) + ' mm)</b></div><div class="stat"><small>Plate footprint</small><b>' + (S.bedLayout ? S.bedLayout.footprint[0].toFixed(0) + '×' + S.bedLayout.footprint[1].toFixed(0) : '0×0') + ' mm</b></div></div>' +
+          (S.model.print?.warnings || []).map(w => '<p>' + esc(w) + '</p>').join('') +
           sliceErrRow + orcaDisclosure + '</div>'
         : '<div class="row stack"><span class="num">1</span><div><b>Print ' + prints.length + ' parts</b><p>' + prints.map(p => esc(p.name)).join(', ') + '</p></div></div>') +
       '</div>'

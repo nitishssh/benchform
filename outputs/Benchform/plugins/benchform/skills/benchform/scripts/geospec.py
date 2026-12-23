@@ -32,7 +32,8 @@ WALL_OPPOSED_COS = 0.9
 MAX_SWEPT_POSES = 25
 
 PRINTER_PROFILES: dict[str, dict[str, Any]] = {
-    "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1 / P1S / X1C", "bed": [256, 256, 256]},
+    "bambu_a1": {"id": "bambu_a1", "name": "Bambu Lab A1", "bed": [256, 256, 256]},
+    "bambu_p1s": {"id": "bambu_p1s", "name": "Bambu Lab P1S / X1C", "bed": [256, 256, 256]},
     "bambu_a1_mini": {"id": "bambu_a1_mini", "name": "Bambu Lab A1 mini", "bed": [180, 180, 180]},
     "prusa_mk4": {"id": "prusa_mk4", "name": "Prusa MK4S", "bed": [250, 210, 220]},
     "voron_350": {"id": "voron_350", "name": "Voron 2.4 350", "bed": [350, 350, 350]},
@@ -322,6 +323,47 @@ def resolve_bed_dims(
         )
     profile = PRINTER_PROFILES[printer_id]
     return profile, tuple(float(v) for v in profile["bed"])
+
+
+def print_settings(rig: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the studio's starting print settings and printer profile for a rig.
+
+    Slicing and exports reject unsupported values; the studio must still open, so it
+    falls back to defaults here and reports each one in ``warnings``.
+    """
+    declared, defaults = rig.get("print"), DEFAULT_RIG["print"]
+    if not isinstance(declared, dict):
+        declared = {}
+    warnings: list[str] = []
+    try:
+        profile, _bed = resolve_bed_dims({"print": declared})
+    except (TypeError, ValueError) as exc:
+        profile = PRINTER_PROFILES[defaults["printer"]]
+        warnings.append(f"rig.json: {exc} Using {profile['name']}.")
+
+    def number_in(low: float, high: float, cast: Any) -> Any:
+        def parse(value: Any) -> Any:
+            number = float(value)
+            if isinstance(value, bool) or not low <= number <= high:
+                raise ValueError
+            return cast(number)
+
+        return parse
+
+    parsers = {
+        "material": lambda v: MATERIALS[v.lower()]["id"],
+        "layerHeightMm": number_in(0.04, 1.2, float),
+        "infillPct": number_in(0, 100, int),
+    }
+    settings: dict[str, Any] = {"printer": profile["id"]}
+    for key, parse in parsers.items():
+        value = declared.get(key)
+        try:
+            settings[key] = defaults[key] if value is None else parse(value)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            settings[key] = defaults[key]
+            warnings.append(f"rig.json print.{key} {value!r} is not supported; using {defaults[key]}.")
+    return {**settings, "warnings": warnings}, profile
 
 
 def _axis_angle_matrix(axis: np.ndarray, angle_rad: float) -> np.ndarray:

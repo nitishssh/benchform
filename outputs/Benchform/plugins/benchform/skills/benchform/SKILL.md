@@ -48,6 +48,8 @@ GeoSpec sweeps multi-joint assemblies across pose samples (`checkSweptJoints`, d
 
 When `rig.json` exists, `studio.py` injects `RIG` as a global in `model.py` (with `.benchform/pcb-facts.json` overlaid via `pcb.placement` when present, plus union-merged manual `keepOutsMm`). Specify `pcb.referencePartId` (e.g. `"pcb_board"`) so Studio automatically hides the placeholder CAD PCB block whenever the real 3D `pcb.glb` is toggled on. Custom build plates can be set via `print.bedMm: [x, y, z]`.
 
+`print` (`printer`, `material`, `layerHeightMm`, `infillPct`, or a custom `bedMm`) sets the starting values in **Build it**. The studio shows a warning and uses a default for unsupported values; slicing and exports reject them.
+
 GeoSpec `passed` is `false` when parts overlap, a gap is below `minClearanceMm`, a printable wall is below `minWallMm`, a keep-out is entered, a swept joint pose collides, bounds are exceeded, `.benchform/pcb-facts.json` is corrupt, or any check raises an error (never treat `errors` as a pass). List intentional overlaps or tight fits in `geospec.ignorePairs`. Never start a physical printer from this workflow.
 
 ## Try it

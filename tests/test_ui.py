@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -134,6 +135,37 @@ def main() -> None:
                 check_theme("#printPlay")
                 page.wait_for_selector("#printerSel")
                 page.wait_for_selector("#printScrub")
+
+                # The A1 slides its bed under the head: scrubbing within one layer redraws the scene
+                assert page.locator("#printerSel").input_value() == "bambu_a1"
+                frames = []
+                for step in ("430", "437"):
+                    page.locator("#printScrub").fill(step)
+                    page.wait_for_timeout(300)
+                    frames.append(page.locator("canvas").screenshot())
+                assert frames[0] != frames[1]
+                page.locator("#printerSel").select_option("bambu_p1s")
+                assert "P1S" in page.locator("#printMeta").inner_text()
+
+                # Build it starts from rig.json, offers its unlisted values, and keeps on-screen choices
+                def print_values() -> list[str]:
+                    return [page.locator(f"#{i}").input_value() for i in ("printerSel", "matSel", "layerSel", "infillSel")]
+
+                def reload_with(print_rig: dict) -> None:
+                    (project_dir / "rig.json").write_text(json.dumps({"print": print_rig}), encoding="utf8")
+                    page.wait_for_selector("#reload.stale", timeout=8000)
+                    page.locator("#reload").click()
+                    page.wait_for_selector("#reload:not(.stale)")
+                    page.wait_for_selector(".statgrid[aria-busy=false]")
+
+                reload_with({"printer": "prusa_mk4", "material": "petg", "layerHeightMm": 0.15, "infillPct": 25})
+                assert print_values() == ["prusa_mk4", "petg", "0.15", "25"], print_values()
+                page.locator("#matSel").select_option("tpu")
+                reload_with({"bedMm": [300, 200, 150], "material": "petg", "layerHeightMm": 0.15, "infillPct": 25})
+                assert print_values() == ["custom", "tpu", "0.15", "25"], print_values()
+                assert "300×200" in page.locator("#side").inner_text()
+                reload_with({"printer": "voron_350", "material": "wood"})
+                assert "print.material 'wood' is not supported" in page.locator("#side").inner_text()
 
                 # Switch printer & material, run layer-by-layer print simulation
                 page.locator("#printerSel").select_option("bambu_a1_mini")
