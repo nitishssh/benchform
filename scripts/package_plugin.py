@@ -37,6 +37,7 @@ REQUIRED_FILES = [
     "plugins/benchform/skills/benchform/assets/studio.js",
     "plugins/benchform/skills/benchform/scripts/geospec.py",
     "plugins/benchform/skills/benchform/scripts/mcp_server.py",
+    "plugins/benchform/skills/benchform/scripts/mcp_worker.py",
     "plugins/benchform/skills/benchform/scripts/pcb_bridge.py",
     "plugins/benchform/skills/benchform/scripts/pcb_worker.mjs",
     "plugins/benchform/skills/benchform/scripts/studio.py",

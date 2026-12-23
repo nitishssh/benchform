@@ -661,6 +661,17 @@ def _default_params(m: SimpleNamespace) -> dict[str, Any]:
     return {k: v[1] for k, v in m.params.items()}
 
 
+def _merge_new_defaults(
+    versions: list[dict[str, Any]], baseline: dict[str, Any], defaults: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Let defaults edited in model.py since `baseline` win over the saved version, as a new in-memory version."""
+    latest = versions[-1]
+    if latest.keys() != defaults.keys():
+        return versions
+    changed = {k: v for k, v in defaults.items() if k in baseline and baseline[k] != v and latest[k] != v}
+    return [*versions, {**latest, **changed}] if changed else versions
+
+
 def _has_pcb_declared(rig: dict[str, Any]) -> bool:
     pcb = rig.get("pcb") or {}
     return bool(
@@ -679,6 +690,7 @@ class ModelSession:
         self.root = root.resolve()
         self.rig_path = self.root / "rig.json"
         self.history_path = self.root / "revisions.json"
+        self.baseline_path = self.root / "revisions.defaults.json"
         self.pcb_facts_path = self.root / ".benchform" / "pcb-facts.json"
         self._lock = threading.RLock()
         self._geospec_lock = threading.Lock()
@@ -707,7 +719,9 @@ class ModelSession:
                 raise ValueError(f"Invalid JSON in {self.history_path.name}: {exc}") from exc
             if not isinstance(loaded, list) or not loaded:
                 raise ValueError(f"{self.history_path.name} must contain a non-empty list of parameter snapshots.")
-            self.versions: list[dict[str, Any]] = loaded
+            self.versions: list[dict[str, Any]] = _merge_new_defaults(
+                loaded, self._baseline(loaded), _default_params(self.module)
+            )
         else:
             self.versions = [_default_params(self.module)]
 
@@ -755,6 +769,29 @@ class ModelSession:
 
     def _combined_mtime(self) -> int:
         return max(sig[0] for sig in self._model_sig)
+
+    def _baseline(self, versions: list[dict[str, Any]]) -> dict[str, Any]:
+        """Return the model.py defaults the saved versions were based on.
+
+        Older histories have no baseline file. Their first version holds the original defaults.
+        """
+        try:
+            data = json.loads(self.baseline_path.read_text(encoding="utf8"))
+            if isinstance(data, dict):
+                return data
+        except (json.JSONDecodeError, OSError):
+            pass
+        return versions[0]
+
+    def saved_edits(self) -> dict[str, dict[str, Any]]:
+        """Return dimensions where the saved version differs from the default in model.py."""
+        with self._lock:
+            latest = self.versions[-1]
+            return {
+                k: {"inUse": latest[k], "modelDefault": v}
+                for k, v in _default_params(self.module).items()
+                if k in latest and latest[k] != v
+            }
 
     def model_changed(self) -> bool:
         try:
@@ -935,6 +972,8 @@ class ModelSession:
             candidate = evaluate(self.module, params)
             if params != self.versions[-1]:
                 next_versions = self.versions + [params]
+                # Baseline first: a history newer than its baseline would undo this edit on the next load.
+                _atomic_write_json(self.baseline_path, _default_params(self.module))
                 _atomic_write_json(self.history_path, next_versions)
                 self.versions = next_versions
                 self._model_sig = self._current_sig()
@@ -956,9 +995,11 @@ class ModelSession:
                 try:
                     loaded = json.loads(self.history_path.read_text(encoding="utf8"))
                     if isinstance(loaded, list) and loaded:
-                        next_versions = loaded
+                        next_versions = _merge_new_defaults(loaded, self._baseline(loaded), defaults)
                 except (json.JSONDecodeError, OSError):
                     pass
+            elif next_versions[-1].keys() == defaults.keys():
+                next_versions = [defaults]  # nothing saved, so model.py decides
 
             if next_versions[-1].keys() == new_module.params.keys():
                 try:
@@ -975,6 +1016,7 @@ class ModelSession:
             if schema_reset and self.history_path.exists():
                 backup = self.root / "revisions.bak.json"
                 shutil.copyfile(self.history_path, backup)
+                _atomic_write_json(self.baseline_path, defaults)
                 _atomic_write_json(self.history_path, next_versions)
 
             self.rig = new_rig

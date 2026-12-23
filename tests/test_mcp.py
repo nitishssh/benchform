@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import io
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -203,11 +206,11 @@ async def run_tests() -> None:
 def run_cache_and_lazy_eval_unit_tests() -> None:
     """In-process check: bounded LRU (max=4), zero double-eval on cold params, and mtime invalidation."""
     sys.path.insert(0, str(SCRIPTS_DIR))
-    import mcp_server
+    import mcp_worker
     import studio
 
-    with mcp_server._SESSION_CACHE_LOCK:
-        mcp_server._SESSION_CACHE.clear()
+    with mcp_worker._SESSION_CACHE_LOCK:
+        mcp_worker._SESSION_CACHE.clear()
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -220,35 +223,138 @@ def run_cache_and_lazy_eval_unit_tests() -> None:
 
         # 1. Cold build_cad with params override must invoke studio.evaluate exactly ONCE (no eager double-eval)
         with mock.patch.object(studio, "evaluate", wraps=studio.evaluate) as spy:
-            res = json.loads(mcp_server.build_cad(str(projects[0]), params={"gap": 0.4}, run_geospec=False))
+            res = json.loads(mcp_worker.build_cad(str(projects[0]), params={"gap": 0.4}, run_geospec=False))
             assert res["passed"] is True
             assert spy.call_count == 1, f"Expected 1 evaluate() call on cold params, got {spy.call_count}"
 
         # 2. Subsequent default-params call lazily evaluates defaults cleanly
-        res2 = json.loads(mcp_server.build_cad(str(projects[0]), run_geospec=False))
+        res2 = json.loads(mcp_worker.build_cad(str(projects[0]), run_geospec=False))
         assert res2["passed"] is True
 
         # 3. Loading 5 distinct projects evicts the oldest so cache never exceeds SESSION_CACHE_MAX (4)
         for pdir in projects[1:]:
-            mcp_server.build_cad(str(pdir), params={"gap": 0.4}, run_geospec=False)
-        with mcp_server._SESSION_CACHE_LOCK:
-            assert len(mcp_server._SESSION_CACHE) <= mcp_server.SESSION_CACHE_MAX
-            assert projects[0].resolve() not in mcp_server._SESSION_CACHE
+            mcp_worker.build_cad(str(pdir), params={"gap": 0.4}, run_geospec=False)
+        with mcp_worker._SESSION_CACHE_LOCK:
+            assert len(mcp_worker._SESSION_CACHE) <= mcp_worker.SESSION_CACHE_MAX
+            assert projects[0].resolve() not in mcp_worker._SESSION_CACHE
 
         # 4. Writing .benchform/pcb-facts.json invalidates the cached session mtime signature
         target = projects[-1]
         key = target.resolve()
-        with mcp_server._SESSION_CACHE_LOCK:
-            old_sig = mcp_server._SESSION_CACHE[key]._model_sig
+        with mcp_worker._SESSION_CACHE_LOCK:
+            old_sig = mcp_worker._SESSION_CACHE[key]._model_sig
         bf = target / ".benchform"
         bf.mkdir(exist_ok=True)
         (bf / "pcb-facts.json").write_text(json.dumps({"schemaVersion": "1.0"}), encoding="utf8")
-        reloaded = mcp_server._get_session(str(target))
+        reloaded = mcp_worker._get_session(str(target))
         assert reloaded._model_sig != old_sig, "Session cache signature did not invalidate on pcb-facts.json change"
     print("MCP CACHE + ZERO DOUBLE-EVAL OK")
 
 
+FAKE_WORKER = """
+import json, os, sys, time
+time.sleep(float(sys.argv[1]))
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    call = json.loads(line)
+    if call["tool"] == "crash":
+        print("out of memory", file=sys.stderr, flush=True)
+        os._exit(3)
+    print(json.dumps({"id": call["id"], "result": os.getpid()}), flush=True)
+"""
+
+
+def _error(call) -> str:
+    try:
+        call()
+    except RuntimeError as exc:
+        return str(exc)
+    raise AssertionError("Expected the call to fail")
+
+
+def run_worker_unit_tests() -> None:
+    """The front end explains a slow first start, reports a crash with its log, and then recovers."""
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    import mcp_server
+
+    with mock.patch.object(mcp_server, "START_WAIT_SEC", 0.3):
+        slow = mcp_server.Worker([sys.executable, "-c", FAKE_WORKER, "1.5"])
+        message = _error(lambda: slow.call("ok", {}))
+        assert "Call this tool again" in message and "nothing was checked" in message, message
+        slow.start().result(timeout=20)
+        first = slow.call("ok", {})
+        assert first == slow.call("ok", {}), "a second call must reuse the process"
+
+    message = _error(lambda: slow.call("crash", {}))
+    assert "out of memory" in message, message
+    slow.start().result(timeout=20)
+    assert slow.call("ok", {}) != first
+    slow._process.kill()
+
+    broken = mcp_server.Worker([sys.executable, "-c", "import sys; sys.exit('no network')"])
+    message = _error(lambda: broken.call("ok", {}))
+    assert "no network" in message, message
+    print("WORKER START, CRASH AND RESTART OK")
+
+
+def run_protocol_unit_tests() -> None:
+    """The hand-written protocol layer, and its tool table against the worker's real functions."""
+    import mcp_server
+    import mcp_worker
+
+    assert set(mcp_server.TOOLS) == set(mcp_worker.TOOLS)
+    for name, fn in mcp_worker.TOOLS.items():
+        real = inspect.signature(fn).parameters
+        assert set(real) == set(mcp_server.TOOLS[name][1]), name
+        assert [k for k, v in real.items() if v.default is inspect.Parameter.empty] == ["project"], name
+
+    out = io.BytesIO()
+    server = mcp_server.Server(mock.Mock(), out)
+
+    def ask(message) -> dict | None:
+        out.seek(0)
+        out.truncate()
+        server.handle(message if isinstance(message, bytes) else json.dumps(message).encode())
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def init(version: str) -> str:
+        params = {"protocolVersion": version}
+        return ask({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params})["result"]["protocolVersion"]
+
+    assert init("2025-06-18") == "2025-06-18"
+    assert init("2099-01-01") == mcp_server.PROTOCOLS[0]
+    assert ask({"jsonrpc": "2.0", "id": "a", "method": "ping"}) == {"jsonrpc": "2.0", "id": "a", "result": {}}
+    assert ask({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert ask({"jsonrpc": "2.0", "id": 1, "method": "server/discover"})["error"]["code"] == -32601
+    assert ask({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "x"}})["error"]["code"] == -32602
+    assert ask(b"{nope")["error"]["code"] == -32700
+    assert ask(b"[]")["error"]["code"] == -32600
+    print("PROTOCOL OK")
+
+
+def run_worker_process_tests() -> None:
+    """The real worker survives print() in model.py and exits when the server that owns it is gone."""
+    command = ["uv", "run", "--python", "3.12", str(SCRIPTS_DIR / "mcp_worker.py")]
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "model.py").write_text('print("noise")\n' + TIGHT_MODEL, encoding="utf8")
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        assert json.loads(proc.stdout.readline()) == {"ready": True}
+        call = {"id": 7, "tool": "check_geospec", "args": {"project": td}}
+        proc.stdin.write((json.dumps(call) + "\n").encode())
+        proc.stdin.flush()
+        reply = json.loads(proc.stdout.readline())
+        report = json.loads(reply["result"])
+        assert reply["id"] == 7 and report["passed"] is False
+        assert report["params"] == {"gap": 0.05} and report["savedEdits"] == {}
+        proc.stdin.close()
+        assert proc.wait(timeout=20) == 0
+    print("WORKER PRINT AND EXIT OK")
+
+
 if __name__ == "__main__":
     os.environ.setdefault("BENCHFORM_OFFLINE", "1")
+    run_worker_unit_tests()
+    run_protocol_unit_tests()
+    run_worker_process_tests()
     run_cache_and_lazy_eval_unit_tests()
     asyncio.run(run_tests())

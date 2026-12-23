@@ -313,6 +313,62 @@ class BenchformBackendTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def _gap_project(self, root: Path, gap: float) -> Path:
+        (root / "model.py").write_text(
+            "import cadquery as cq\n"
+            'title, steps = "Gap", ["Print."]\n'
+            f'params = {{"gap": ("Gap", {gap}, 0, 5, 0.01), "size": ("Size", 10, 5, 20, 1)}}\n'
+            "def build(p):\n"
+            '    a = cq.Workplane("XY").box(p["size"], 10, 10)\n'
+            '    b = a.translate((p["size"] + p["gap"], 0, 0))\n'
+            '    return [("a", "A", a.val(), "#aabbcc", "print"), ("b", "B", b.val(), "#aabbcc", "print")]\n',
+            encoding="utf8",
+        )
+        return root
+
+    def test_model_edit_wins_over_an_older_studio_edit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            live = studio.ModelSession(root)
+            live.save_params({"gap": 3, "size": 12}, 1)
+            self.assertEqual(live.saved_edits()["gap"], {"inUse": 3, "modelDefault": 1})
+            # An unrelated edit keeps both studio values.
+            (root / "model.py").write_text((root / "model.py").read_text(encoding="utf8") + "# note\n", encoding="utf8")
+            self.assertEqual(live.reload_model()["p"], {"gap": 3, "size": 12})
+
+            history = (root / "revisions.json").read_bytes()
+            self._gap_project(root, 0.05)
+            fresh = studio.ModelSession(root)
+            for session in (fresh, live):
+                if session is live:
+                    session.reload_model()
+                # The edited default wins; the untouched studio value stays.
+                self.assertEqual(session.ensure_result()[0]["p"], {"gap": 0.05, "size": 12})
+                self.assertFalse(session.geospec_payload()["passed"])
+                self.assertEqual(list(session.saved_edits()), ["size"])
+            self.assertEqual((root / "revisions.json").read_bytes(), history, "reading must not rewrite history")
+
+            # A later studio edit wins again, and survives a restart.
+            live.save_params({"gap": 2, "size": 12}, len(live.versions))
+            self.assertEqual(studio.ModelSession(root).ensure_result()[0]["p"], {"gap": 2, "size": 12})
+            # Putting back a default used earlier still counts as an edit.
+            self._gap_project(root, 1)
+            self.assertEqual(studio.ModelSession(root).ensure_result()[0]["p"], {"gap": 1, "size": 12})
+
+    def test_history_without_a_baseline_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            (root / "revisions.json").write_text('[{"gap": 1, "size": 10}, {"gap": 3, "size": 10}]', encoding="utf8")
+            self.assertEqual(studio.ModelSession(root).versions[-1]["gap"], 3)
+            self._gap_project(root, 0.5)
+            self.assertEqual(studio.ModelSession(root).versions[-1]["gap"], 0.5)
+
+    def test_reload_without_saved_versions_uses_new_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            session = studio.ModelSession(self._gap_project(Path(td), 1))
+            self._gap_project(Path(td), 0.05)
+            self.assertEqual(session.reload_model()["p"]["gap"], 0.05)
+
     def test_cli_export_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "cli_demo"

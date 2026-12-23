@@ -1,5 +1,5 @@
 # Sourced by each fixture. Eval runs start with an empty home, so uv downloads about 1 GB
-# before the MCP server can answer: that measures a first-time user. To measure a returning
+# before the first CAD tool call can finish: that measures a first-time user. To measure a returning
 # user, write the absolute path of a filled uv cache to evals/.uv-cache-path.
 _cache_file="$(dirname "${BASH_SOURCE[0]}")/.uv-cache-path"
 if [ -f "$_cache_file" ]; then

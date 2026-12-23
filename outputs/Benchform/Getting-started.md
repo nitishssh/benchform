@@ -4,7 +4,7 @@ In Claude Code or Codex, try: *"Use Benchform to create an editable two-piece en
 
 ## Prerequisites & Installation
 
-Install **[uv](https://docs.astral.sh/uv/getting-started/installation/)** first (handles Python 3.12 and all CAD/MuJoCo packages automatically on first run).
+Install **[uv](https://docs.astral.sh/uv/getting-started/installation/)** first (handles Python 3.12 and all CAD/MuJoCo packages automatically on first run). The first run downloads about 1 GB. The plugin connects right away and finishes the download in the background, so your first design check may take a few minutes.
 
 ### macOS / Linux (`bash` / `zsh`)
 

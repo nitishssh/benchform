@@ -20,6 +20,6 @@ claude plugin eval . --runs 2 -j 2 --ablation none --scaffold --allow-real-serve
 ```
 
 - **Use `--ablation none` as the quality gate.** With the default baseline comparison, graders that need Benchform's tools are reported but not scored, so a case can score 1.00 without the check ever running.
-- **First-time or returning user.** Each run starts with an empty home, so uv downloads about 1 GB before the server answers. That measures a first-time user. For a returning user, put the absolute path of a filled uv cache in `evals/.uv-cache-path`.
+- **First-time or returning user.** Each run starts with an empty home, so uv downloads about 1 GB in the background. That measures a first-time user. For a returning user, put the absolute path of a filled uv cache in `evals/.uv-cache-path`.
 - **No shell on Windows.** The eval runner can't sandbox a shell there, so these cases don't cover opening the studio.
 - Results go to `evals/results/`, which git ignores.

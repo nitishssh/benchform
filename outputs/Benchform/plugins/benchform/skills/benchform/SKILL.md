@@ -7,7 +7,7 @@ Resolve paths relative to this `SKILL.md`. Use `uv run --python 3.12 "<skill>/sc
 
 ## Canonical Electromechanical Agent Loop (MCP)
 
-Benchform exposes 6 stdio MCP tools (`scripts/mcp_server.py`, wired via `.mcp.json`):
+Benchform exposes 6 stdio MCP tools (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked:
 1. `get_rig(project)` — inspect `rig.json`, overlaid `.benchform/pcb-facts.json`, staleness warnings, and resolved `model.py` / `cad/model.py`.
 2. `verify_pcb(project, entry, generate_gerbers, generate_glb, timeout_sec)` — compile `pcb/*.tsx` via the isolated Node/`tscircuit` worker, run ERC/DRC, and write `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`.
 3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP.
@@ -43,6 +43,10 @@ joints = [
 GeoSpec sweeps multi-joint assemblies across pose samples (`checkSweptJoints`, default `true`) using exact OCCT booleans and ignores intra-chain ancestor/descendant pairs.
 
 **CadQuery watertight geometry rules (important):** Every part is tessellated with `shape.tessellate(0.04, 0.12)` and must satisfy `trimesh.Trimesh(...).is_volume == True`. Avoid OCCT `sphere()` poles and 360° `spline()` revolves; prefer flat-capped `threePointArc` revolves, filleted cylinders/ellipses, boxes, and `loft(ruled=True)`. Avoid unioning coplanar faces at identical heights before filleting.
+
+## Dimensions edited in the studio
+
+The studio saves edited dimensions in `revisions.json` (with `revisions.defaults.json`), and they take precedence over the defaults in `model.py`. Changing a default in `model.py` afterwards overrides the saved value of that dimension. Tool results list the dimensions they used in `params`, and those that differ from `model.py` in `savedEdits`. Tell the user before replacing a value they set in the studio.
 
 ## `rig.json` & GeoSpec Rules
 

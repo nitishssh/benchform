@@ -1,401 +1,295 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = [
-#   "mcp>=1.6.0",
-#   "cadquery==2.6.1",
-#   "trimesh==4.9.0",
-#   "mujoco==3.3.7",
-#   "networkx==3.5",
-#   "lxml==6.0.2",
-#   "playwright>=1.49.0",
-# ]
+# dependencies = []
 # ///
-"""Benchform Model Context Protocol (MCP) server for closed-loop electromechanical design & verification."""
+"""Benchform MCP server: a small front end that connects at once and runs the CAD tools in mcp_worker.py.
+
+The CAD packages are about 1 GB. Agents stop waiting for a server after about 30 seconds, so the first
+download happens in the worker while this process already lists its tools. It speaks the few MCP messages it
+needs with the standard library only, because even the MCP package can take 20 seconds to download.
+"""
 
 from __future__ import annotations
 
-import base64
+import itertools
 import json
-import secrets
+import os
+import shutil
+import subprocess
 import sys
 import threading
-import time
-from collections import OrderedDict
+from collections import deque
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
-try:
-    from mcp.server.mcpserver import MCPServer
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as MCPServer
-from mcp import types
-
-SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-import geospec as gs
-import pcb_bridge
-import studio
-
-SESSION_CACHE_MAX = 4
-_SESSION_CACHE: OrderedDict[Path, studio.ModelSession] = OrderedDict()
-_SESSION_CACHE_LOCK = threading.Lock()
-
-mcp = MCPServer(
-    "benchform",
-    instructions=(
-        "Benchform electromechanical CAD & manufacturing verification server. "
-        "Use verify_pcb to compile /pcb/*.tsx boards via optional tscircuit sidecar into .benchform/pcb-facts.json, "
-        "get_rig to read a project's rig.json manifest overlaid with PCB facts, "
-        "build_cad to compile parametric CadQuery models and run B-Rep + swept-pose GeoSpec checks, "
-        "check_geospec for interference/clearance/thin-wall/swept-joint/PCB keep-out verification, "
-        "slice_plate for 3D-print bed packing and OrcaSlicer/analytical telemetry, "
-        "and capture_views to inspect rendered multi-angle PNG screenshots paired with numeric geometry telemetry."
-    ),
+WORKER = Path(__file__).resolve().parent / "mcp_worker.py"
+# Shorter than the 60 s after which Codex gives up on a tool call.
+START_WAIT_SEC = 45.0
+STARTING = (
+    "Benchform is still getting its CAD packages ready. The first start downloads about 1 GB, so this can take a "
+    "few minutes. Nothing is wrong with the project and nothing was checked yet. Call this tool again: each call "
+    "waits up to 45 seconds. Do not report a result until a call succeeds."
 )
 
 
-def _get_session(project: str, *, eager_eval: bool = True) -> studio.ModelSession:
-    """Fetch a bounded LRU-cached ModelSession, auto-reloading when watched files change on disk."""
-    root = Path(project).resolve()
-    with _SESSION_CACHE_LOCK:
-        session = _SESSION_CACHE.get(root)
-        if session is not None:
-            _SESSION_CACHE.move_to_end(root)
-            if session.model_changed():
-                session.reload_model()
-            elif eager_eval:
-                session.ensure_result()
-            return session
+class Worker:
+    """Owns the CAD process. Starts it on demand and matches replies to calls."""
 
-        session = studio.ModelSession(root, eager_eval=eager_eval)
-        _SESSION_CACHE[root] = session
-        _SESSION_CACHE.move_to_end(root)
-        while len(_SESSION_CACHE) > SESSION_CACHE_MAX:
-            _evicted_key, evicted = _SESSION_CACHE.popitem(last=False)
-            del evicted
-        return session
+    def __init__(self, command: list[str]) -> None:
+        self._command = command
+        self._lock = threading.Lock()
+        self._ids = itertools.count(1)
+        self._process: subprocess.Popen[bytes] | None = None
+        self._ready: Future[None] = Future()
+        self._calls: dict[int, Future[Any]] = {}
+
+    def start(self) -> Future[None]:
+        """Start the process unless it is running, and return a future that resolves when it can take calls."""
+        with self._lock:
+            if self._process is not None:
+                return self._ready
+            env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+            self._ready = Future()
+            self._process = subprocess.Popen(
+                self._command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            log: deque[str] = deque(maxlen=12)
+            errors = threading.Thread(target=self._read_errors, args=(self._process, log), daemon=True)
+            errors.start()
+            threading.Thread(target=self._read, args=(self._process, self._ready, log, errors), daemon=True).start()
+            return self._ready
+
+    @staticmethod
+    def _read_errors(process: subprocess.Popen[bytes], log: deque[str]) -> None:
+        for raw in process.stderr:
+            line = raw.decode("utf8", "replace").rstrip()
+            log.append(line)
+            print(line, file=sys.stderr, flush=True)
+
+    def _read(
+        self, process: subprocess.Popen[bytes], ready: Future[None], log: deque[str], errors: threading.Thread
+    ) -> None:
+        for raw in process.stdout:
+            reply = json.loads(raw)
+            if reply.get("ready"):
+                ready.set_result(None)
+                continue
+            with self._lock:
+                call = self._calls.pop(reply["id"], None)
+            if call is None:
+                continue
+            if "error" in reply:
+                call.set_exception(RuntimeError(reply["error"]))
+            else:
+                call.set_result(reply["result"])
+        process.wait()
+        errors.join(timeout=2)
+        failure = RuntimeError("The Benchform CAD process stopped. The next call restarts it.\n" + "\n".join(log))
+        with self._lock:
+            self._process = None  # the next call starts a new one
+            calls, self._calls = list(self._calls.values()), {}
+        for future in [ready, *calls]:
+            if not future.done():
+                future.set_exception(failure)
+
+    def call(self, tool: str, args: dict[str, Any]) -> Any:
+        ready = self.start()
+        try:
+            ready.result(timeout=START_WAIT_SEC)
+        except FutureTimeout:
+            raise RuntimeError(STARTING) from None
+        result: Future[Any] = Future()
+        with self._lock:
+            process = self._process
+            if process is None or self._ready is not ready:
+                raise RuntimeError("The Benchform CAD process stopped. Call the tool again to restart it.")
+            call_id = next(self._ids)
+            self._calls[call_id] = result
+            line = json.dumps({"id": call_id, "tool": tool, "args": args}) + "\n"
+            try:
+                process.stdin.write(line.encode("utf8"))
+                process.stdin.flush()
+            except OSError:
+                pass  # the reader sees the same exit and fails this call with the process log
+        return result.result()
 
 
-def _eval_project(
-    project: str,
-    params: dict[str, Any] | None = None,
-) -> tuple[studio.ModelSession, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
-    """Evaluate a project without double-evaluating default params when custom params are supplied."""
-    if params is not None:
-        session = _get_session(project, eager_eval=False)
-        with session._lock:
-            merged = dict(session.versions[-1])
-            merged.update(params)
-            result = studio.evaluate(session.module, merged)
-        return session, result
-    session = _get_session(project, eager_eval=True)
-    return session, session.ensure_result()
+def _worker_command() -> list[str]:
+    uv = os.environ.get("UV") or shutil.which("uv") or "uv"
+    return [uv, "run", "--python", "3.12", str(WORKER)]
 
 
-def _compact_parts(scene: dict[str, Any]) -> list[dict[str, Any]]:
+INSTRUCTIONS = (
+    "Benchform electromechanical CAD & manufacturing verification server. "
+    "Use verify_pcb to compile /pcb/*.tsx boards via optional tscircuit sidecar into .benchform/pcb-facts.json, "
+    "get_rig to read a project's rig.json manifest overlaid with PCB facts, "
+    "build_cad to compile parametric CadQuery models and run B-Rep + swept-pose GeoSpec checks, "
+    "check_geospec for interference/clearance/thin-wall/swept-joint/PCB keep-out verification, "
+    "slice_plate for 3D-print bed packing and OrcaSlicer/analytical telemetry, "
+    "and capture_views to inspect rendered multi-angle PNG screenshots paired with numeric geometry telemetry."
+)
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+STRING, BOOLEAN = {"type": "string"}, {"type": "boolean"}
+INTEGER, NUMBER = {"type": "integer"}, {"type": "number"}
+PROJECT = {"project": {**STRING, "description": "Path of the project folder that contains model.py or rig.json."}}
+PARAMS = {
+    "params": {
+        "type": "object",
+        "additionalProperties": NUMBER,
+        "description": "Dimensions to try for this call only. Files are not changed.",
+    }
+}
+PRINTER = {"printer": {**STRING, "description": "Printer profile id, for example bambu_a1. See get_rig."}}
+SWEPT = {"check_swept": {**BOOLEAN, "description": "Also check joints through their range. Default: on."}}
+
+# Every argument except project is optional. mcp_worker.py has the matching functions and defaults.
+TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
+    "verify_pcb": (
+        "Compile a project's tscircuit TSX PCB via optional Node sidecar into .benchform/pcb-facts.json, Gerbers, "
+        "SVG, and 3D GLB.",
+        {
+            **PROJECT,
+            "entry": STRING,
+            "generate_gerbers": BOOLEAN,
+            "generate_glb": BOOLEAN,
+            "timeout_sec": INTEGER,
+        },
+    ),
+    "get_rig": (
+        "Read a Benchform project's rig.json manifest (overlaid with .benchform/pcb-facts.json) and resolved CAD entry.",
+        PROJECT,
+    ),
+    "build_cad": (
+        "Compile a project's CadQuery model, run optional B-Rep + swept-pose GeoSpec checks, and optionally export a "
+        "build ZIP.",
+        {**PROJECT, **PARAMS, "run_geospec": BOOLEAN, "export_zip": STRING, **PRINTER, **SWEPT},
+    ),
+    "check_geospec": (
+        "Run deterministic B-Rep interference, pairwise clearance, thin-wall, swept-pose, PCB keep-out, overhang, and "
+        "bounds checks.",
+        {**PROJECT, **PARAMS, **PRINTER, **SWEPT},
+    ),
+    "slice_plate": (
+        "Auto-arrange printable parts on a build plate, optionally run OrcaSlicer CLI, and return print telemetry.",
+        {
+            **PROJECT,
+            **PARAMS,
+            **PRINTER,
+            "material": STRING,
+            "layer_height_mm": NUMBER,
+            "infill_pct": INTEGER,
+            "output_3mf": STRING,
+            "use_orca": BOOLEAN,
+        },
+    ),
+    "capture_views": (
+        "Render multi-angle PNG screenshots (iso, front, right, top, section, exploded, bed) paired with GeoSpec "
+        "telemetry.",
+        {
+            **PROJECT,
+            "views": {"type": "array", "items": STRING},
+            "width": INTEGER,
+            "height": INTEGER,
+            "output_dir": STRING,
+            "include_images": BOOLEAN,
+        },
+    ),
+}
+
+
+def tool_list() -> list[dict[str, Any]]:
     return [
-        {k: v for k, v in part.items() if k not in ("v", "f")}
-        for part in scene["parts"]
+        {
+            "name": name,
+            "description": description,
+            "inputSchema": {"type": "object", "properties": properties, "required": ["project"]},
+        }
+        for name, (description, properties) in TOOLS.items()
     ]
 
 
-def _motion_summary(scene: dict[str, Any]) -> dict[str, Any] | None:
-    motion = scene.get("motion")
-    if not motion or not motion.get("qpos"):
-        return None
-    joint_ids = motion.get("joints") or []
-    qpos = motion["qpos"]
-    per_joint: dict[str, dict[str, float]] = {}
-    for idx, jid in enumerate(joint_ids):
-        col = [frame[idx] for frame in qpos if idx < len(frame)]
-        if col:
-            per_joint[jid] = {"min": min(col), "max": max(col), "final": col[-1]}
-    return {"samples": len(qpos), "fps": motion.get("fps", 50), "joints": per_joint}
+class Server:
+    """Answers MCP requests, one JSON-RPC message per line. Tool calls run on their own threads."""
 
+    def __init__(self, worker: Worker, out: Any) -> None:
+        self._worker = worker
+        self._out = out
+        self._lock = threading.Lock()
 
-@mcp.tool()
-def verify_pcb(
-    project: str,
-    entry: str | None = None,
-    generate_gerbers: bool = True,
-    generate_glb: bool = True,
-    timeout_sec: int = 60,
-) -> str:
-    """Compile a project's tscircuit TSX PCB via optional Node sidecar into .benchform/pcb-facts.json, Gerbers, SVG, and 3D GLB."""
-    root = Path(project).resolve()
-    rig = gs.load_rig(root)
-    report = pcb_bridge.verify_pcb_project(
-        root,
-        entry=entry,
-        generate_gerbers=generate_gerbers,
-        generate_glb=generate_glb,
-        timeout_sec=timeout_sec,
-        rig=rig,
-    )
-    return json.dumps(report, indent=2, allow_nan=False)
+    def _send(self, message_id: Any, **body: Any) -> None:
+        line = json.dumps({"jsonrpc": "2.0", "id": message_id, **body}) + "\n"
+        with self._lock:
+            self._out.write(line.encode("utf8"))
+            self._out.flush()
 
-
-@mcp.tool()
-def get_rig(project: str) -> str:
-    """Read a Benchform project's rig.json manifest (overlaid with .benchform/pcb-facts.json) and resolved CAD entry."""
-    started = time.perf_counter()
-    root = Path(project).resolve()
-    rig = gs.load_rig(root)
-    model_path = gs.resolve_model_path(root, rig)
-    payload = {
-        "project": str(root),
-        "modelPath": str(model_path),
-        "modelExists": model_path.is_file(),
-        "rig": {k: v for k, v in rig.items() if not k.startswith("_")},
-        "hasRigFile": bool(rig.get("_hasRigFile")),
-        "pcbFactsPresent": bool(rig.get("_pcbFactsPresent")),
-        "pcbFactsStale": bool(rig.get("_pcbFactsStale")),
-        "pcbFactsWarning": rig.get("_pcbFactsWarning"),
-        "pcbPlacementWarning": rig.get("_pcbPlacementWarning"),
-        "pcbFactsError": rig.get("_pcbFactsError"),
-        "availablePrinters": list(gs.PRINTER_PROFILES.values()),
-        "availableMaterials": list(gs.MATERIALS.values()),
-        "durationMs": round((time.perf_counter() - started) * 1000, 1),
-    }
-    return json.dumps(payload, indent=2, allow_nan=False)
-
-
-@mcp.tool()
-def build_cad(
-    project: str,
-    params: dict[str, float] | None = None,
-    run_geospec: bool = True,
-    export_zip: str | None = None,
-    printer: str | None = None,
-    check_swept: bool | None = None,
-) -> str:
-    """Compile a project's CadQuery model, run optional B-Rep + swept-pose GeoSpec checks, and optionally export a build ZIP."""
-    started = time.perf_counter()
-    session, result = _eval_project(project, params=params)
-    scene, shapes, meshes = result
-    eff_rig = session.effective_rig(scene)
-
-    _profile, bed = gs.resolve_bed_dims(eff_rig, printer=printer)
-    geospec_report = (
-        gs.run_geospec(scene, shapes, meshes, rig=eff_rig, bed=bed, check_swept=check_swept)
-        if run_geospec
-        else None
-    )
-
-    exported_path = None
-    if export_zip:
-        out_path = Path(export_zip).resolve()
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_bytes(studio.package(result, bed=bed))
-        exported_path = str(out_path)
-
-    track = scene.get("track") or []
-    payload = {
-        "passed": True if geospec_report is None else bool(geospec_report["passed"]),
-        "project": str(session.root),
-        "modelPath": str(session.model_path),
-        "title": scene["title"],
-        "params": scene["p"],
-        "parts": _compact_parts(scene),
-        "joint": scene.get("joint"),
-        "joints": scene.get("joints") or [],
-        "trackSummary": (
-            {"samples": len(track), "minDeg": min(track), "maxDeg": max(track), "finalDeg": track[-1]}
-            if track
-            else None
-        ),
-        "motionSummary": _motion_summary(scene),
-        "pcbFactsPresent": bool(eff_rig.get("_pcbFactsPresent")),
-        "pcbFactsStale": bool(eff_rig.get("_pcbFactsStale")),
-        "pcbFactsWarning": eff_rig.get("_pcbFactsWarning"),
-        "geospec": geospec_report,
-        "exportedZip": exported_path,
-        "durationMs": round((time.perf_counter() - started) * 1000, 1),
-    }
-    return json.dumps(payload, indent=2, allow_nan=False)
-
-
-@mcp.tool()
-def check_geospec(
-    project: str,
-    params: dict[str, float] | None = None,
-    printer: str | None = None,
-    check_swept: bool | None = None,
-) -> str:
-    """Run deterministic B-Rep interference, pairwise clearance, thin-wall, swept-pose, PCB keep-out, overhang, and bounds checks."""
-    started = time.perf_counter()
-    session, result = _eval_project(project, params=params)
-    scene, shapes, meshes = result
-    eff_rig = session.effective_rig(scene)
-    _profile, bed = gs.resolve_bed_dims(eff_rig, printer=printer)
-    report = gs.run_geospec(scene, shapes, meshes, rig=eff_rig, bed=bed, check_swept=check_swept)
-    report["durationMs"] = round((time.perf_counter() - started) * 1000, 1)
-    return json.dumps(report, indent=2, allow_nan=False)
-
-
-@mcp.tool()
-def slice_plate(
-    project: str,
-    params: dict[str, float] | None = None,
-    printer: str | None = None,
-    material: str | None = None,
-    layer_height_mm: float | None = None,
-    infill_pct: int | None = None,
-    output_3mf: str | None = None,
-    use_orca: bool = True,
-) -> str:
-    """Auto-arrange printable parts on a build plate, optionally run OrcaSlicer CLI, and return print telemetry."""
-    started = time.perf_counter()
-    session, result = _eval_project(project, params=params)
-    scene, shapes, meshes = result
-    eff_rig = session.effective_rig(scene)
-    out_3mf = Path(output_3mf) if output_3mf else None
-    report = gs.slice_plate_analysis(
-        scene,
-        shapes,
-        meshes,
-        studio.pack_plate,
-        rig=eff_rig,
-        printer=printer,
-        material=material,
-        layer_height_mm=layer_height_mm,
-        infill_pct=infill_pct,
-        output_3mf=out_3mf,
-        run_orca=use_orca,
-    )
-    report["durationMs"] = round((time.perf_counter() - started) * 1000, 1)
-    return json.dumps(report, indent=2, allow_nan=False)
-
-
-def _launch_chromium(pw: Any) -> Any:
-    args = ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
-    last_err: Exception | None = None
-    for kw in ({"channel": "chrome"}, {"channel": "msedge"}, {}):
+    def _call(self, message_id: Any, name: str, args: dict[str, Any]) -> None:
         try:
-            return pw.chromium.launch(args=args, **kw)
+            result = self._worker.call(name, {k: v for k, v in args.items() if v is not None})
+            blocks = [
+                {"type": "text", "text": b} if isinstance(b, str) else {"type": "image", **b}
+                for b in (result if isinstance(result, list) else [result])
+            ]
+            self._send(message_id, result={"content": blocks, "isError": False})
         except Exception as exc:
-            last_err = exc
-    raise RuntimeError(
-        f"Could not launch Chromium/Chrome/Edge for view capture: {last_err}. "
-        "Fix: run 'uv run --python 3.12 --with playwright playwright install chromium' or install Chrome/Edge."
-    ) from last_err
+            text = f"Error executing tool {name}: {exc}"
+            self._send(message_id, result={"content": [{"type": "text", "text": text}], "isError": True})
+
+    def handle(self, line: bytes) -> None:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            self._send(None, error={"code": -32700, "message": "Parse error"})
+            return
+        if not isinstance(message, dict):
+            self._send(None, error={"code": -32600, "message": "Invalid request"})
+            return
+        if "id" not in message or "method" not in message:
+            return  # a notification or a reply; none of them need an answer
+        message_id, method, params = message["id"], message["method"], message.get("params") or {}
+        if method == "initialize":
+            asked = params.get("protocolVersion")
+            self._send(
+                message_id,
+                result={
+                    "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "benchform", "version": "1"},
+                    "instructions": INSTRUCTIONS,
+                },
+            )
+        elif method == "ping":
+            self._send(message_id, result={})
+        elif method == "tools/list":
+            self._send(message_id, result={"tools": tool_list()})
+        elif method == "tools/call":
+            name, args = params.get("name"), params.get("arguments") or {}
+            if name not in TOOLS or not isinstance(args, dict):
+                self._send(message_id, error={"code": -32602, "message": f"Unknown tool or bad arguments: {name}"})
+                return
+            threading.Thread(target=self._call, args=(message_id, name, args), daemon=True).start()
+        else:
+            self._send(message_id, error={"code": -32601, "message": f"Method not found: {method}"})
 
 
-@mcp.tool()
-def capture_views(
-    project: str,
-    views: list[str] | None = None,
-    width: int = 960,
-    height: int = 640,
-    output_dir: str | None = None,
-    include_images: bool = True,
-) -> list[types.TextContent | types.ImageContent]:
-    """Render multi-angle PNG screenshots (iso, front, right, top, section, exploded, bed) paired with GeoSpec telemetry."""
-    from playwright.sync_api import sync_playwright
-
-    started = time.perf_counter()
-    requested = views or ["iso", "front", "top", "bed"]
-    valid_views = {"iso", "front", "right", "top", "section", "exploded", "bed"}
-    unknown = [v for v in requested if v not in valid_views]
-    if unknown:
-        raise ValueError(f"Unknown views: {unknown}. Valid views: {sorted(valid_views)}")
-
-    session = _get_session(project, eager_eval=True)
-    geospec_report = session.geospec_payload()
-    out_folder = Path(output_dir).resolve() if output_dir else (session.root / ".benchform" / "views")
-    out_folder.mkdir(parents=True, exist_ok=True)
-
-    prefix = f"/{secrets.token_urlsafe(16)}/"
-    host_ref = [""]
-    handler_cls = studio.make_handler(session, prefix, host_ref)
-    server = studio.StudioHTTPServer(("127.0.0.1", 0), handler_cls)
-    host = f"127.0.0.1:{server.server_port}"
-    host_ref[0] = host
-    url = f"http://{host}{prefix}"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    saved: list[dict[str, Any]] = []
-    image_blocks: list[types.ImageContent] = []
+def main() -> None:
+    worker = Worker(_worker_command())
     try:
-        with sync_playwright() as pw:
-            browser = _launch_chromium(pw)
-            page = browser.new_page(viewport={"width": int(width), "height": int(height)})
-            page.set_default_timeout(15000)
-            page.goto(url)
-            page.wait_for_selector("#parts")
-            page.wait_for_timeout(450)
-
-            for view in requested:
-                if view == "bed":
-                    page.locator("nav button").nth(2).click()
-                    page.wait_for_selector("#bview-bed")
-                    if page.locator("#side").is_visible():
-                        page.locator("#steps").click()
-                    page.wait_for_timeout(550)
-                else:
-                    page.locator("nav button").nth(0).click()
-                    page.wait_for_selector("#views")
-                    if page.locator("#reset").is_visible():
-                        page.locator("#reset").click()
-                        page.wait_for_timeout(450)
-                    if view == "front":
-                        page.locator("#views").click()
-                        page.locator("[data-face='2']").click()
-                        page.locator("#views").click()
-                        page.wait_for_timeout(520)
-                    elif view == "right":
-                        page.locator("#views").click()
-                        page.locator("[data-face='3']").click()
-                        page.locator("#views").click()
-                        page.wait_for_timeout(520)
-                    elif view == "top":
-                        page.locator("#views").click()
-                        page.locator("[data-face='1']").click()
-                        page.locator("#views").click()
-                        page.wait_for_timeout(520)
-                    elif view == "section":
-                        page.locator("#section").click()
-                        page.wait_for_timeout(350)
-                    elif view == "exploded":
-                        page.locator("#explode").click()
-                        page.wait_for_timeout(550)
-                    else:
-                        page.wait_for_timeout(250)
-
-                png_path = out_folder / f"{view}.png"
-                png_bytes = page.screenshot(path=str(png_path))
-                saved.append({"view": view, "path": str(png_path), "bytes": len(png_bytes)})
-                if include_images:
-                    image_blocks.append(
-                        types.ImageContent(
-                            type="image",
-                            data=base64.b64encode(png_bytes).decode("ascii"),
-                            mimeType="image/png",
-                        )
-                    )
-            browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    summary = {
-        "project": str(session.root),
-        "title": session.ensure_result()[0]["title"],
-        "views": saved,
-        "geospecPassed": geospec_report["passed"],
-        "geospecSummary": geospec_report["summary"],
-        "geospecErrors": geospec_report["errors"],
-        "boundsMm": geospec_report["boundsMm"],
-        "interferences": geospec_report["interferences"],
-        "sweptInterferences": geospec_report.get("sweptInterferences") or [],
-        "keepOutChecks": geospec_report["keepOutChecks"],
-        "durationMs": round((time.perf_counter() - started) * 1000, 1),
-    }
-    return [types.TextContent(type="text", text=json.dumps(summary, indent=2, allow_nan=False)), *image_blocks]
+        worker.start()  # begin the download now, before the first tool call
+    except OSError as exc:
+        print(f"Could not start the Benchform CAD process: {exc}", file=sys.stderr)
+    server = Server(worker, sys.stdout.buffer)
+    for line in sys.stdin.buffer:
+        if line.strip():
+            server.handle(line)
 
 
 if __name__ == "__main__":
-    mcp.run()
+    main()
