@@ -19,3 +19,7 @@ work/checked.zip
 /outputs/*.lnk
 /outputs/Reachy-inventory.json
 /outputs/inspect_partdown.py
+
+# Plugin eval output and local cache path
+outputs/Benchform/plugins/benchform/evals/results/
+outputs/Benchform/plugins/benchform/evals/.uv-cache-path

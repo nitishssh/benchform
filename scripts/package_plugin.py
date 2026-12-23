@@ -42,7 +42,7 @@ REQUIRED_FILES = [
     "plugins/benchform/skills/benchform/scripts/studio.py",
 ]
 
-IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", "node_modules", ".benchform", ".venv"}
+IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", "node_modules", ".benchform", ".venv", "evals"}
 IGNORE_SUFFIXES = (".pyc", ".map", ".tmp")
 
 

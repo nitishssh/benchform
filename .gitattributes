@@ -1,0 +1,2 @@
+*.sh text eol=lf
+outputs/Benchform/plugins/benchform/evals/**/*.md text eol=lf

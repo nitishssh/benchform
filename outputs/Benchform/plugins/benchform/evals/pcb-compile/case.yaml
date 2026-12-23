@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: pcb-compile
+context:
+  scaffold_script: fixture.sh
