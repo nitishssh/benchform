@@ -67,3 +67,13 @@ See [outputs/Benchform/Getting-started.md](outputs/Benchform/Getting-started.md)
 ### Revision J
 
 Launch-Workshop.cmd opens [Live](outputs/Reachy-Workshop/Workshop.md). Run npm run test:reachy to check six-link closure, all 121 reference samples, torque coupling and contact stops. The standalone workshop needs both motion.bin and reachy.json. To regenerate the latter, run scripts/prepare_reachy.py with NumPy and the reachy_120_build and reachy-mini-black directories as its two arguments.
+
+## License
+
+Benchform is available under the [MIT License](LICENSE), except for:
+
+- **Geist Sans**, embedded in the studio, under the [SIL Open Font License 1.1](outputs/Benchform/plugins/benchform/skills/benchform/assets/GEIST-LICENSE.txt).
+- **three.js**, bundled in `studio.js`, under its own [MIT License](outputs/Benchform/plugins/benchform/skills/benchform/assets/THREE-LICENSE.txt).
+- **Reachy robot data**, `outputs/Reachy-Workshop/motion.bin` and `reachy.json`. The MIT License does not cover these two files.
+
+Benchform is not affiliated with Bambu Lab, Cursor, or the makers of Reachy.

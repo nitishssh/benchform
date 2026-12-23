@@ -22,6 +22,7 @@ REQUIRED_FILES = [
     "plugins/benchform/.codex-plugin/plugin.json",
     "plugins/benchform/.claude-plugin/plugin.json",
     "plugins/benchform/.mcp.json",
+    "plugins/benchform/LICENSE",
     "plugins/benchform/skills/benchform/SKILL.md",
     "plugins/benchform/skills/benchform/assets/THREE-LICENSE.txt",
     "plugins/benchform/skills/benchform/assets/GEIST-LICENSE.txt",
