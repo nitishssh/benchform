@@ -495,6 +495,8 @@ def run_geospec(
             "boundsOk": bounds_ok,
         },
         "errors": errors,
+        "interferenceChecked": bool(gs.get("checkInterference", True)),
+        "ignoredPairs": sorted(list(pair) for pair in ignore_pairs),
         "minClearanceMm": min_clearance,
         "minWallMm": min_wall,
         "boundsMm": overall_bounds,

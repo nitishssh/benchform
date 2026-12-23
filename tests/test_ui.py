@@ -25,6 +25,18 @@ STUDIO_PATH = (
     / "studio.py"
 )
 
+BAD_MODEL = """
+import cadquery as cq
+title, steps = "Bad", ["Print."]
+params = {"gap": ("Gap", 0.02, 0.01, 1, 0.01)}
+def build(p):
+    shell = cq.Workplane("XY").box(20, 20, 20).cut(cq.Workplane("XY").box(19.6, 19.6, 19.6).translate((0, 0, 1)))
+    block = cq.Workplane("XY").box(10, 20, 20).translate((15 + p["gap"], 0, 0))
+    peg = cq.Workplane("XY").box(6, 6, 6).translate((22, 0, 0))
+    return [("shell", "Shell", shell.val(), "#4488cc", "print"), ("block", "Block", block.val(), "#ddaa55", "print"),
+            ("peg", "<i>Peg</i>", peg.val(), "#88aa66", "print")]
+"""
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as td:
@@ -133,6 +145,49 @@ def main() -> None:
                 page.wait_for_selector("#goBed")
                 page.locator("#goBed").click()
                 page.wait_for_selector("#bview-bed.on")
+
+                # The demo passes its checks, and the status opens the panel from any mode
+                page.wait_for_selector("#checks.ok")
+                page.locator("#checks").click()
+                assert "Passed" in page.locator("#side").inner_text()
+                assert page.locator(".issue").count() == 0
+                assert page.locator("nav .on").inner_text() == "Editor"
+
+                # A failing revision lists each issue; selecting one marks it on the model
+                model_file.write_text(BAD_MODEL, encoding="utf8")
+                page.wait_for_selector("#reload.stale", timeout=8000)
+                assert "changed on disk" in page.locator("#side").inner_text()
+                page.locator("#reload").click()
+                page.wait_for_selector("#checks.bad")
+                assert page.locator("#checks").inner_text() == "3 issues"
+                text = page.locator("#side").inner_text()
+                for expected in ("Shell is too close to Block", "0.02 mm gap, needs 0.15 mm",
+                                 "Shell has a thin wall", "Block and <i>Peg</i> overlap"):
+                    assert expected in text, (expected, text)
+                before = page.locator("canvas").screenshot()
+                wall = page.locator(".issue", has_text="thin wall")
+                wall.click()
+                page.wait_for_timeout(300)
+                assert wall.get_attribute("aria-pressed") == "true"
+                assert page.locator("canvas").screenshot() != before
+                wall.click()
+                assert wall.get_attribute("aria-pressed") == "false"
+
+                # A check that cannot run is never shown as a pass, and can be retried
+                page.route("**/geospec", lambda r: r.abort())
+                page.locator("#edit").click()
+                page.locator("[name=gap]").fill("0.5")
+                page.locator("form .white").click()
+                page.wait_for_function("document.querySelector('#checks').innerText.includes('did not run')")
+                page.locator("#checks").click()
+                page.unroute("**/geospec")
+                errors.clear()  # the aborted request logs a console error by design
+                page.locator("#recheck").click()
+                page.wait_for_function("document.querySelector('#checks').innerText === '2 issues'")
+
+                # The header still fits on a phone
+                page.set_viewport_size({"width": 375, "height": 740})
+                assert page.evaluate("document.querySelector('header').scrollWidth <= innerWidth")
 
                 browser.close()
                 assert not errors, f"Browser console/page errors: {errors}"

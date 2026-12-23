@@ -283,6 +283,7 @@ class ModelSession:
         self.rig_path = self.root / "rig.json"
         self.history_path = self.root / "revisions.json"
         self._lock = threading.RLock()
+        self._geospec_lock = threading.Lock()
 
         if demo and not (self.root / "model.py").exists() and not (self.root / "cad" / "model.py").exists():
             self.root.mkdir(exist_ok=True, parents=True)
@@ -357,14 +358,23 @@ class ModelSession:
             return payload
 
     def geospec_payload(self) -> dict[str, Any]:
-        with self._lock:
-            key = (self._model_sig, len(self.versions))
-            cached = self._geospec_cache.get(key)
-            if cached is not None:
-                return cached
-            scene, shapes, meshes = self.result
-            report = gs.run_geospec(scene, shapes, meshes, rig=self.rig)
-            self._geospec_cache[key] = report
+        """Return the GeoSpec report for the current revision, tagged with the revision it describes.
+
+        The checks can take seconds, so they run on a snapshot without holding the session lock.
+        """
+        with self._geospec_lock:
+            with self._lock:
+                key = (self._model_sig, len(self.versions))
+                cached = self._geospec_cache.get(key)
+                if cached is not None:
+                    return cached
+                (scene, shapes, meshes), rig = self.result, self.rig
+            report = gs.run_geospec(scene, shapes, meshes, rig=rig)
+            report["revision"] = key[1]
+            report["modelMtime"] = key[0][0][0]
+            with self._lock:
+                if key == (self._model_sig, len(self.versions)):
+                    self._geospec_cache[key] = report
             return report
 
     def save_params(self, params: dict[str, Any], expected_revision: int) -> dict[str, Any]:

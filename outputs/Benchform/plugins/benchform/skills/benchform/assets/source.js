@@ -18,7 +18,7 @@ const paths={
  off:'M3 3 21 21 M3 9l-1 3q7 10 15 6 M8 6q8-4 14 6l-2 3',
  list:'M9 5h13M9 12h13M9 19h13M2 4h2v3M2 11h3l-3 3h3M2 18h3v3H2',
  rotate:'M5 14a7 7 0 1 1 12 2M5 11c-9 7-1 11 10 4S22 6 20 6M3 14l1 4 4-1',
- check:'M3 12l6 6L21 5',fit:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
+ check:'M3 12l6 6L21 5',shield:'M12 2 20 5v6q0 7-8 11-8-4-8-11V5Z M8.5 12l2.5 2.5 4.5-5',fit:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
  play:'M6 3 21 12 6 21Z',pause:'M8 4v16M16 4v16',
  reload:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
  printer:'M6 9V3h12v6 M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2 M6 14h12v7H6z',
@@ -45,7 +45,7 @@ const controls=new OrbitControls(camera,canvas),sun=new T.DirectionalLight(0xfff
 controls.enableDamping=true;controls.dampingFactor=.085
 sun.position.set(-2,-3,6);scene.add(group,marks,sun,new T.HemisphereLight(0xffffff,0xe4e4ee,1.84))
 const cut=new T.Plane(),ray=new T.Raycaster(),hidden=new Set(),expanded=new Set(),thumbCache=new Map()
-let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,explodeCurrent=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false,camTween=null,cameraReady=false,dampingTicks=0
+let model,mode=0,span=100,center=new T.Vector3(),bounds,start=null,angle=0,selected='',down,points=[],busy=false,grid,tool='',float='',measure=false,explosion=0,explodeCurrent=0,section=false,axis=0,flip=1,plane=0,transparent=false,edges=true,style=0,spacing=-1,unit=0,up=2,draft=null,pending=true,views=[],notes=[],spin=false,stamp=0,keep=false,modelStale=false,camTween=null,cameraReady=false,checks={state:'loading'},issue=null,dampingTicks=0
 const invalidate=()=>pending=true
 controls.addEventListener('start',()=>{camTween=null;dampingTicks=48;invalidate()})
 controls.addEventListener('change',()=>{if(!camTween)dampingTicks=Math.max(dampingTicks,32);invalidate()})
@@ -134,7 +134,7 @@ document.addEventListener('fullscreenchange',()=>{
  syncSize()
 })
 function dispose(g){g.traverse(o=>{o.geometry?.dispose();o.material?.dispose()});g.clear()}
-function reset(){invalidate();dispose(marks);points=[];badge.textContent=measure?'Pick two surface points':''}
+function reset(){invalidate();if(issue){issue=null;refresh()}dispose(marks);points=[];badge.textContent=measure?'Pick two surface points':''}
 function makeGrid(){
  if(grid){scene.remove(grid);grid.dispose()}
  const step=spacing>0?spacing:gridStep()
@@ -233,6 +233,11 @@ function refresh(){
   m.metalness=mode===1?.08:style===2?.27:0;m.roughness=mode===1?.48:style===2?.37:.82
   m.transparent=transparent;m.opacity=transparent?.31:1;m.depthWrite=!transparent
   o.children[0].visible=edges&&mode!==1
+  if(issue?.parts.length){
+   const on=issue.parts.includes(o.name)
+   m.transparent=true;m.opacity=on?.6:.1;m.depthWrite=false;o.children[0].visible=on
+   if(on)m.emissive.set(0x5a1a10)
+  }
   o.traverse(c=>{c.material.clippingPlanes=section&&mode===0?[cut]:[]})
  })
  if(inBed)updatePrinterSim()
@@ -265,6 +270,7 @@ function draw(){
  document.title=model.title+' · Benchform';$('#history').textContent='v'+model.versions.length
  $('#test').hidden=!model.joint
  computeBedLayout();buildAssemblySteps()
+ loadChecks()
  fit(0,!cameraReady);refresh();bars();panel()
 }
 function setStale(stale,announce=false){
@@ -275,6 +281,7 @@ function setStale(stale,announce=false){
   b.classList.toggle('stale',modelStale)
   b.setAttribute('aria-label',modelStale?'model.py changed · Reload':'Reload model.py')
  }
+ if(changed&&tool==='checks')panel()
  if(announce&&changed)tell('model.py updated on disk — click Reload to refresh',5000)
 }
 async function load(p){
@@ -1316,7 +1323,7 @@ function bars(){
  click('options2',()=>pop('pointer','low'));click('options',()=>pop('options'))
  click('change',()=>pop('request','low'));click('reset',restore)
  click('restart',()=>{angle=0;start=null;elapsed=0;spin=false;fit();refresh();bars();panel();$('#rotateHint').hidden=true})
- click('play',play);rigPanel()
+ click('play',play);rigPanel();paintChecks()
 }
 function openTool(k){
  if(!model||busy)return
@@ -1423,6 +1430,7 @@ function panel(){
  side.innerHTML='';side.className=['views','explode','section','display','rotate'].includes(tool)?'narrow':''
  if(tool==='parts')parts()
  if(tool==='edit')dimensions()
+ if(tool==='checks')checksPanel()
  if(tool==='views'){
  side.innerHTML='<div class="row"><div class="grow"><h3>Views</h3><button class="menu" id="home">Home <kbd class="push">4</kbd></button><button class="menu" id="fit">Fit <kbd class="push">F</kbd></button>'+toggle('pin','Keep cube',keep)+'</div><div class="cube">'+cube()+'</div></div><hr><p>Saved views</p>'+views.map((v,i)=>'<button class="menu" data-restore="'+i+'">View '+(i+1)+'</button>').join('')+'<button id="saveview" class="menu">'+icon('plus')+' Save this view</button>'
  click('home',()=>fit());click('fit',fitCurrent);click('saveview',saveView)
@@ -1462,6 +1470,93 @@ function panel(){
  }
  if(tool==='steps')steps()
  pinCube()
+}
+// GeoSpec checks: fetched for every loaded revision, shown as a header status and a side panel
+function loadChecks(){
+ const target=model
+ checks={state:'loading'};paintChecks()
+ fetch('geospec').then(async r=>{
+  const data=await r.json();if(!r.ok)throw Error(data.error)
+  if(data.revision!==target.versions.length||data.modelMtime!==target.modelMtime)throw Error('The design changed in another tab. Reload this page to check it.')
+  return {state:'done',report:data,groups:checkGroups(data)}
+ }).catch(e=>({state:'error',message:e.message})).then(next=>{
+  if(model!==target)return // a newer revision has its own request
+  checks=next;paintChecks();if(tool==='checks')panel()
+ })
+}
+const partName=id=>model.parts.find(p=>p.id===id)?.name||id
+const plural=(n,word)=>n+' '+word+(n===1?'':'s')
+const exact=x=>+(x/(unit?25.4:1)).toFixed(unit?4:3)+' '+units()
+const volume=x=>(x<10?+x.toFixed(2):Math.round(x))+' mm³'
+function checkGroups(r){
+ const off=!r.interferenceChecked,by=s=>r.clearances.filter(c=>c.status===s),gaps=by('ok'),touching=by('contact').length
+ const errorNames={interference:'overlap',clearance:'gap',keepOut:'keep-out zone',wall:'wall thickness'}
+ const zones=new Map(r.keepOutChecks.map(z=>[z.zone,z.boundsMm]))
+ const groups=[
+  {title:'Overlaps',note:()=>off?'Off in rig.json':'None',issues:r.interferences.map(i=>({parts:[i.partA,i.partB],title:partName(i.partA)+' and '+partName(i.partB)+' overlap',detail:()=>volume(i.overlapVolumeMm3)+' shared'}))},
+  {title:'Gaps',note:()=>off?'Off in rig.json':[gaps.length?'Smallest '+exact(Math.min(...gaps.map(c=>c.distanceMm))):'',touching?plural(touching,'pair')+' touching':''].filter(Boolean).join(' · ')||'No close parts',issues:by('tight').map(c=>({parts:[c.partA,c.partB],title:partName(c.partA)+' is too close to '+partName(c.partB),detail:()=>exact(c.distanceMm)+' gap, needs '+exact(r.minClearanceMm)}))},
+  {title:'Walls',note:()=>!(r.minWallMm>0)?'Off in rig.json':r.printability.length?'None found under '+exact(r.minWallMm):'No printed parts',issues:r.printability.filter(p=>p.thinnestWallMm!==null).map(p=>({parts:[p.id],point:p.thinnestWallAt,title:p.name+' has a thin wall',detail:()=>exact(p.thinnestWallMm)+' at the marker, needs '+exact(r.minWallMm)}))},
+  {title:'Keep-out zones',note:()=>r.keepOutChecks.length?plural(r.keepOutChecks.length,'zone')+' clear':'None defined',issues:r.keepOutChecks.flatMap(z=>z.violations.map(v=>({parts:[v.part],zone:z.boundsMm,title:partName(v.part)+' enters '+z.zone,detail:()=>volume(v.overlapVolumeMm3)+' inside the zone'})))},
+  {title:'Overall size',note:()=>size(r.boundsMm),issues:r.summary.boundsOk?[]:[{parts:[],title:'Assembly is too large',detail:()=>size(r.boundsMm)+', limit '+size(r.maxBoundsMm)}]}
+ ]
+ if(r.errors.length)groups.unshift({title:'Could not check',note:()=>'',issues:r.errors.map(e=>({parts:e.subjects.filter(s=>model.parts.some(p=>p.id===s)),title:'The '+(errorNames[e.check]||e.check)+' check did not finish',detail:()=>e.subjects.map(s=>zones.has(s)?s:partName(s)).join(', ')+': '+e.message}))})
+ return groups
+}
+const issueList=()=>checks.groups?.flatMap(g=>g.issues)||[]
+function paintChecks(){
+ const b=$('#checks'),n=issueList().length,passed=checks.report?.passed
+ const [text,word]=checks.state==='loading'?['','Checking…']:checks.state==='error'?['!',' Checks did not run']:passed?['','Checks passed']:[String(n),n===1?' issue':' issues']
+ b.disabled=!model;b.className=(checks.state==='loading'?'':passed?'ok':'bad')+(tool==='checks'?' on':'')
+ b.setAttribute('aria-expanded',String(tool==='checks'));b.setAttribute('aria-label','Design checks: '+(text+word).trim())
+ b.querySelector('span').innerHTML=esc(text)+'<span class="word">'+esc(word)+'</span>'
+}
+function openChecks(){
+ if(!model||busy)return
+ if(mode){switchMode(0);tool=''}
+ openTool('checks')
+}
+function showIssue(i){
+ const next=issueList()[i],same=issue===next,top=side.scrollTop
+ reset()
+ if(!same){
+  // Markers are in assembled coordinates, so return the model to that pose first
+  explosion=explodeCurrent=0;section=measure=false;angle=0;issue=next
+  next.parts.forEach(id=>hidden.delete(id))
+  if(next.point){
+   const dot=new T.Mesh(new T.SphereGeometry(span*.013),new T.MeshBasicMaterial({color:0xff5a36,depthTest:false,transparent:true}))
+   dot.position.fromArray(next.point);dot.renderOrder=5;marks.add(dot)
+  }
+  if(next.zone){
+   const box=new T.Box3(new T.Vector3(...next.zone[0]),new T.Vector3(...next.zone[1])),s=box.getSize(new T.Vector3()),geo=new T.BoxGeometry(s.x,s.y,s.z)
+   const fill=new T.Mesh(geo,new T.MeshBasicMaterial({color:0xff5a36,transparent:true,opacity:.3,depthTest:false}))
+   const rim=new T.LineSegments(new T.EdgesGeometry(geo),new T.LineBasicMaterial({color:0xffb4a2,depthTest:false,transparent:true}))
+   for(const o of [fill,rim]){box.getCenter(o.position);o.renderOrder=5;marks.add(o)}
+  }
+ }
+ refresh();bars();panel();side.scrollTop=top;$('[data-issue="'+i+'"]')?.focus({preventScroll:true})
+}
+function checksPanel(){
+ const r=checks.report,n=issueList().length
+ const pill=checks.state==='loading'?'<small>Checking…</small>':checks.state==='error'?'<span class="pill-warn">Did not run</span>':r.passed?'<span class="pill-ok">Passed</span>':'<span class="pill-warn">'+plural(n,'issue')+'</span>'
+ let html='<div class="row checkhead"><h3>Design checks</h3>'+pill+'</div>'
+ if(modelStale)html+='<p>model.py changed on disk. These results are for the loaded version.</p>'
+ if(checks.state==='loading')html+='<p>Measuring overlaps, gaps and walls. Large models can take several seconds.</p>'
+ if(checks.state==='error')html+='<p>'+esc(checks.message)+'</p><button id="recheck" class="soft">Try again</button>'
+ if(r){
+  let i=0
+  const failing=checks.groups.filter(g=>g.issues.length),clear=checks.groups.filter(g=>!g.issues.length)
+  for(const g of [...failing,...clear]){
+   html+='<div class="check"><div class="row"><b>'+esc(g.title)+'</b><small>'+esc(g.issues.length?plural(g.issues.length,'issue'):g.note())+'</small></div>'
+   for(const x of g.issues){i=issueList().indexOf(x);html+='<button class="issue" data-issue="'+i+'" aria-pressed="'+(issue===x)+'"><b>'+esc(x.title)+'</b><small>'+esc(x.detail())+'</small></button>'}
+   html+='</div>'
+  }
+  const props=r.printability.filter(p=>p.needsSupports)
+  html+='<div class="check"><div class="row"><b>Supports</b><small>'+esc(props.length?'Suggested for '+props.map(p=>p.name).join(', '):'None suggested')+'</small></div></div>'
+  if(r.ignoredPairs.length)html+='<p>Not checked, ignored in rig.json: '+esc(r.ignoredPairs.map(p=>p.map(partName).join(' and ')).join(', '))+'.</p>'
+  html+='<p>'+(n?'Select an issue to find it on the model. ':'')+'Walls are sampled, so a very small thin spot can be missed.</p>'
+ }
+ side.innerHTML=html
+ bind('[data-issue]','issue',i=>showIssue(+i));click('recheck',()=>{loadChecks();panel()})
 }
 function cube(){return '<svg viewBox="0 0 106 106"><path d="M10 10 17 81 90 102 M17 81 101 15" fill="none" stroke="#94999e"/><path data-face="1" d="M17 26 55 11 99 23 61 41Z" fill="#eee"/><path data-face="2" d="M17 26 61 41 61 89 17 71Z" fill="#ddd"/><path data-face="3" d="M61 41 99 23 98 66 61 89Z" fill="#bbb"/><g font-size="10" fill="#444"><text x="48" y="28">Top</text><text x="25" y="58">Front</text><text x="68" y="59">Right</text></g><circle cx="10" cy="10" r="7" fill="#497db9"/><circle cx="98" cy="12" r="7" fill="#4c914c"/><circle cx="87" cy="98" r="7" fill="#c85d44"/><g fill="white" font-size="10"><text x="7" y="14">Z</text><text x="95" y="15">Y</text><text x="84" y="101">X</text></g></svg>'}
 function wireCube(){bind('[data-face]','face',i=>fit(+i))}
@@ -1597,7 +1692,7 @@ function pop(k,pos=''){
 document.addEventListener('pointerdown',e=>{if(!popup.contains(e.target)&&!e.target.closest('header,#bottom,#tools,footer'))closePop();$('#tip').hidden=true})
 all('nav button').forEach((b,i)=>b.onclick=()=>switchMode(i))
 click('print',()=>switchMode(2));click('test',()=>{switchMode(1);if(!model.hasStudy||study)play()})
-click('share',()=>pop('share'));click('history',()=>pop('history'));click('reload',reloadModel);click('comment',()=>pop('comment'));click('commentsMore',()=>pop('notes'));click('ask',()=>pop('request','low'));click('new',()=>pop('new','left'));click('rotateHint',play)
+click('share',()=>pop('share'));click('checks',openChecks);click('history',()=>pop('history'));click('reload',reloadModel);click('comment',()=>pop('comment'));click('commentsMore',()=>pop('notes'));click('ask',()=>pop('request','low'));click('new',()=>pop('new','left'));click('rotateHint',play)
 window.addEventListener('keydown',e=>{
  if(!model)return
  if(e.key==='Escape'){closePop();measure=false;tool='';reset();bars();panel();return}
@@ -1611,7 +1706,7 @@ window.addEventListener('keydown',e=>{
  if(k==='f')fitCurrent()
  if(k==='4')fit()
  if(k==='+'||k==='-'){camera.zoom*=k==='+'?1.2:1/1.2;frame()}
- if(!mode){const action={m:'measure',e:'explode',x:'section',s:'section',t:'display',p:'parts'}[k];if(action)$('#'+action).click()}
+ if(!mode){const action={m:'measure',e:'explode',x:'section',s:'section',t:'display',p:'parts',c:'checks'}[k];if(action)$('#'+action).click()}
 })
 function pose(){if($('#angle')){$('#angle').textContent=angle.toFixed(1)+'°';$('#yaw').value=angle}refresh()}
 

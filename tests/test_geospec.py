@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -172,6 +175,31 @@ class KernelErrorTests(unittest.TestCase):
 
     def test_valid_keep_out_passes(self) -> None:
         self.assertTrue(check(box(10, 10, 10), pcb=self.ZONE)["passed"])
+
+
+class SessionTests(unittest.TestCase):
+    def test_edits_are_not_blocked_and_reports_name_their_revision(self) -> None:
+        started, release = threading.Event(), threading.Event()
+        real = gs.run_geospec
+
+        def slow(*args, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(20))
+            return real(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor() as pool:
+            session = studio.ModelSession(Path(td) / "demo", demo=True)
+            try:
+                with mock.patch.object(gs, "run_geospec", side_effect=slow):
+                    first = pool.submit(session.geospec_payload)
+                    self.assertTrue(started.wait(10))
+                    params = {**session.versions[-1], "diameter": 12}
+                    pool.submit(session.save_params, params, 1).result(timeout=10)
+                    release.set()
+                    self.assertEqual(first.result(timeout=20)["revision"], 1)
+                    self.assertEqual(session.geospec_payload()["revision"], 2)
+            finally:
+                release.set()
 
 
 class SliceTests(unittest.TestCase):
