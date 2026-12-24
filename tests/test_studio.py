@@ -419,6 +419,20 @@ class BenchformBackendTests(unittest.TestCase):
                     self.assertFalse(saved.get("schemaReset", False))
                     self.assertEqual((root / "revisions.bak.json").read_bytes(), history)
                     self.assertEqual(studio.ModelSession(root).ensure_result()[0]["p"]["gap"], 2)
+    # Regression: ISSUE-013 — adding a second parameter replaced the backup of the user's versions with bare defaults
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_adding_parameters_twice_keeps_the_backup_of_saved_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            live = studio.ModelSession(root)
+            live.save_params({"gap": 3, "size": 12}, 1)
+            history = (root / "revisions.json").read_bytes()
+            for extra in ('"tilt": ("Tilt", 1, 0, 9, 1)', '"lip": ("Lip", 1, 0, 9, 1)'):
+                source = (root / "model.py").read_text(encoding="utf8")
+                (root / "model.py").write_text(source.replace("params = {", f"params = {{{extra}, "), encoding="utf8")
+                self.assertTrue(live.reload_model()["schemaReset"])
+                self.assertEqual((root / "revisions.bak.json").read_bytes(), history)
     def test_reload_without_saved_versions_uses_new_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             session = studio.ModelSession(self._gap_project(Path(td), 1))

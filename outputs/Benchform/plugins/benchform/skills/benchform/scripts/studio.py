@@ -800,8 +800,16 @@ class ModelSession:
             return self._result
 
     def _backup_history(self) -> None:
-        if self.history_path.exists():
-            shutil.copyfile(self.history_path, self.root / "revisions.bak.json")
+        """Keep saved versions, unless the file only holds the defaults an earlier reset wrote."""
+        if not self.history_path.exists():
+            return
+        try:
+            versions = json.loads(self.history_path.read_text(encoding="utf8"))
+            if versions == [self._baseline(versions)]:
+                return
+        except (json.JSONDecodeError, LookupError, TypeError):
+            pass  # unreadable, so keep a copy
+        shutil.copyfile(self.history_path, self.root / "revisions.bak.json")
 
     def _invalidate_cache(self) -> None:
         self._bundle_cache.clear()
