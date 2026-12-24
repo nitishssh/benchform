@@ -267,7 +267,7 @@ async function load(p) {
     const r = await fetch(p ? 'save' : 'scene', p ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p, revision: S.model.versions.length }) } : {})
     const data = await r.json(); if (!r.ok) throw Error(data.error)
     if (!S.model && data.parts.length) S.expanded.add(data.parts[0].id)
-    S.model = data; S.draft = null; setStale(data.modelChanged); draw(); tell(p ? 'Saved · v' + S.model.versions.length : '')
+    S.model = data; S.draft = null; setStale(data.modelChanged); draw(); tell(p ? 'Saved · v' + S.model.versions.length : data.schemaReset ? 'Saved dimensions no longer fit model.py · using its defaults' : '')
     if (!p && ['#try', '#workshop'].includes(location.hash)) queueMicrotask(() => switchMode(1))
   } catch (e) { tell(e.message, S.model ? 4200 : 0) }
   finally { S.busy = false; S.side.inert = false }

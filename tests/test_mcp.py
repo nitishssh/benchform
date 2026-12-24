@@ -359,7 +359,7 @@ def run_worker_process_tests() -> None:
         reply = json.loads(proc.stdout.readline())
         report = json.loads(reply["result"])
         assert reply["id"] == 7 and report["passed"] is False
-        assert report["params"] == {"gap": 0.05} and report["savedEdits"] == {}
+        assert report["params"] == {"gap": 0.05} and report["savedEdits"] == {} and report["schemaReset"] is False
         proc.stdin.close()
         assert proc.wait(timeout=20) == 0
     print("WORKER PRINT AND EXIT OK")

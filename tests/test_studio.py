@@ -385,6 +385,40 @@ class BenchformBackendTests(unittest.TestCase):
 
             live.reload_model()
             self.assertEqual(len(live.save_params({"gap": 3, "size": 10}, 2)["versions"]), 3)
+    # Regression: ISSUE-003 — a saved studio edit stopped the project opening after model.py's parameters changed
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_saved_edit_that_no_longer_fits_opens_with_defaults(self) -> None:
+        added = '"size": ("Size", 10, 5, 20, 1), "tilt": ("Tilt", 1, 0, 9, 1)}'
+        cases = {
+            "parameter added": ('"size": ("Size", 10, 5, 20, 1)}', added),
+            "range narrowed": ("0, 5, 0.01", "0, 2, 0.01"),
+            "geometry rejected": ("def build(p):\n", 'def build(p):\n    if p["gap"] > 2: raise ValueError("too wide")\n'),
+        }
+        for name, (old, new) in cases.items():
+            for eager in (True, False):
+                with self.subTest(name, eager=eager), tempfile.TemporaryDirectory() as td:
+                    root = self._gap_project(Path(td), 1)
+                    studio.ModelSession(root).save_params({"gap": 3, "size": 12}, 1)
+                    history = (root / "revisions.json").read_bytes()
+                    source = (root / "model.py").read_text(encoding="utf8")
+                    self.assertEqual(source.count(old), 1)
+                    (root / "model.py").write_text(source.replace(old, new), encoding="utf8")
+
+                    session = studio.ModelSession(root, eager_eval=eager)
+                    report = session.geospec_payload()
+                    self.assertEqual(report["revision"], 1)
+                    self.assertIs(session.geospec_payload(), report, "the report must be cached")
+                    scene = session.scene_payload()
+                    self.assertEqual((scene["p"]["gap"], scene["p"]["size"]), (1, 10))
+                    self.assertTrue(scene["schemaReset"])
+                    self.assertEqual((root / "revisions.json").read_bytes(), history, "opening must not rewrite history")
+
+                    # The next save starts a new history but keeps the old one beside it.
+                    saved = session.save_params({**scene["p"], "gap": 2}, 1)
+                    self.assertFalse(saved.get("schemaReset", False))
+                    self.assertEqual((root / "revisions.bak.json").read_bytes(), history)
+                    self.assertEqual(studio.ModelSession(root).ensure_result()[0]["p"]["gap"], 2)
     def test_reload_without_saved_versions_uses_new_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             session = studio.ModelSession(self._gap_project(Path(td), 1))

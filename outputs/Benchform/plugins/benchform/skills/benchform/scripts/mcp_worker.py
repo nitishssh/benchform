@@ -85,8 +85,8 @@ def _eval_project(
 
 
 def _params_report(session: studio.ModelSession, scene: dict[str, Any]) -> dict[str, Any]:
-    """Say which dimensions a result used, and which of them come from a studio edit instead of model.py."""
-    return {"params": scene["p"], "savedEdits": session.saved_edits()}
+    """Say which dimensions a result used, which come from a studio edit, and whether saved ones had to be set aside."""
+    return {"params": scene["p"], "savedEdits": session.saved_edits(), "schemaReset": session.schema_reset}
 
 
 def _compact_parts(scene: dict[str, Any]) -> list[dict[str, Any]]:
