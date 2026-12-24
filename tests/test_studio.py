@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cadquery as cq
@@ -96,6 +97,28 @@ class BenchformBackendTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.evaluate(self.session.module, {k: v for k, v in base.items() if k != "wall"})
 
+    # Regression: ISSUE-007 — a mistyped dimension was answered with advice to replace the revision file
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_unknown_and_missing_dimensions_are_named(self) -> None:
+        base = dict(self.session.versions[-1])
+        for params, message in (
+            ({**base, "diamter": 11}, "Unknown dimension 'diamter'. model.py has: diameter, "),
+            ({k: v for k, v in base.items() if k != "wall"}, "Missing dimension 'wall'."),
+            ([11], "Dimensions must be an object"),
+        ):
+            with self.subTest(message), self.assertRaises(ValueError) as caught:
+                studio.evaluate(self.session.module, params)
+            self.assertIn(message, str(caught.exception))
+            self.assertNotIn("revision", str(caught.exception))
+    # Regression: ISSUE-009 — a build(p) that returned no parts passed every check
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_a_model_without_parts_is_rejected(self) -> None:
+        for built in ([], None):
+            module = SimpleNamespace(title="Empty", params={}, steps=[], build=lambda p: built)
+            with self.subTest(built), self.assertRaisesRegex(ValueError, "returned no parts"):
+                studio.evaluate(module, {})
     def test_export_bundle_geometry_and_caching(self) -> None:
         with mock.patch.object(studio, "package", wraps=studio.package) as spy:
             bundle1 = self.session.get_bundle()
@@ -363,12 +386,117 @@ class BenchformBackendTests(unittest.TestCase):
             self._gap_project(root, 0.5)
             self.assertEqual(studio.ModelSession(root).versions[-1]["gap"], 0.5)
 
+    # Regression: ISSUE-001 — saving a dimension hid a newer model.py and erased another studio's save
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_save_refuses_when_the_design_changed_on_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            live = studio.ModelSession(root)
+            self._gap_project(root, 0.05)
+            with self.assertRaisesRegex(ValueError, "Reload"):
+                live.save_params({"gap": 1, "size": 12}, 1)
+            self.assertTrue(live.model_changed(), "a refused save must keep the reload flag")
+            self.assertFalse((root / "revisions.json").exists())
+
+            live.reload_model()
+            studio.ModelSession(root).save_params({"gap": 2, "size": 10}, 1)
+            with self.assertRaisesRegex(ValueError, "Reload"):
+                live.save_params({"gap": 3, "size": 10}, 1)
+            saved = json.loads((root / "revisions.json").read_text(encoding="utf8"))
+            self.assertEqual([v["gap"] for v in saved], [0.05, 2])
+
+            live.reload_model()
+            self.assertEqual(len(live.save_params({"gap": 3, "size": 10}, 2)["versions"]), 3)
+    # Regression: ISSUE-003 — a saved studio edit stopped the project opening after model.py's parameters changed
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_saved_edit_that_no_longer_fits_opens_with_defaults(self) -> None:
+        added = '"size": ("Size", 10, 5, 20, 1), "tilt": ("Tilt", 1, 0, 9, 1)}'
+        cases = {
+            "parameter added": ('"size": ("Size", 10, 5, 20, 1)}', added),
+            "range narrowed": ("0, 5, 0.01", "0, 2, 0.01"),
+            "geometry rejected": ("def build(p):\n", 'def build(p):\n    if p["gap"] > 2: raise ValueError("too wide")\n'),
+        }
+        for name, (old, new) in cases.items():
+            for eager in (True, False):
+                with self.subTest(name, eager=eager), tempfile.TemporaryDirectory() as td:
+                    root = self._gap_project(Path(td), 1)
+                    studio.ModelSession(root).save_params({"gap": 3, "size": 12}, 1)
+                    history = (root / "revisions.json").read_bytes()
+                    source = (root / "model.py").read_text(encoding="utf8")
+                    self.assertEqual(source.count(old), 1)
+                    (root / "model.py").write_text(source.replace(old, new), encoding="utf8")
+
+                    session = studio.ModelSession(root, eager_eval=eager)
+                    report = session.geospec_payload()
+                    self.assertEqual(report["revision"], 1)
+                    self.assertIs(session.geospec_payload(), report, "the report must be cached")
+                    scene = session.scene_payload()
+                    self.assertEqual((scene["p"]["gap"], scene["p"]["size"]), (1, 10))
+                    self.assertTrue(scene["schemaReset"])
+                    self.assertEqual((root / "revisions.json").read_bytes(), history, "opening must not rewrite history")
+
+                    # The next save starts a new history but keeps the old one beside it.
+                    saved = session.save_params({**scene["p"], "gap": 2}, 1)
+                    self.assertFalse(saved.get("schemaReset", False))
+                    self.assertEqual((root / "revisions.bak.json").read_bytes(), history)
+                    self.assertEqual(studio.ModelSession(root).ensure_result()[0]["p"]["gap"], 2)
+    # Regression: ISSUE-013 — adding a second parameter replaced the backup of the user's versions with bare defaults
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_adding_parameters_twice_keeps_the_backup_of_saved_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            live = studio.ModelSession(root)
+            live.save_params({"gap": 3, "size": 12}, 1)
+            history = (root / "revisions.json").read_bytes()
+            for extra in ('"tilt": ("Tilt", 1, 0, 9, 1)', '"lip": ("Lip", 1, 0, 9, 1)'):
+                source = (root / "model.py").read_text(encoding="utf8")
+                (root / "model.py").write_text(source.replace("params = {", f"params = {{{extra}, "), encoding="utf8")
+                self.assertTrue(live.reload_model()["schemaReset"])
+                self.assertEqual((root / "revisions.bak.json").read_bytes(), history)
     def test_reload_without_saved_versions_uses_new_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             session = studio.ModelSession(self._gap_project(Path(td), 1))
             self._gap_project(Path(td), 0.05)
             self.assertEqual(session.reload_model()["p"]["gap"], 0.05)
 
+    # Regression: ISSUE-005 — on Windows two studios could start on the same --port and the second URL gave 404
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_a_port_in_use_is_reported(self) -> None:
+        handler = studio.make_handler(self.session, "/a/", [""])
+        with studio.StudioHTTPServer(("127.0.0.1", 0), handler) as first:
+            with self.assertRaises(OSError):
+                studio.StudioHTTPServer(("127.0.0.1", first.server_port), handler).server_close()
+            res = subprocess.run(
+                [sys.executable, str(STUDIO_PATH), str(self.project_dir), "--no-browser", "--port", str(first.server_port)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, "", "no URL may be printed")
+        self.assertIn(f"Port {first.server_port} is already in use", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+    # Regression: ISSUE-010 — print() in model.py corrupted the JSON that --geospec writes to stdout
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_cli_geospec_prints_only_json(self) -> None:
+        model = self.project_dir / "model.py"
+        source = model.read_text(encoding="utf8").replace("def build(p):\n", 'def build(p):\n    print("building")\n')
+        model.write_text('print("loading")\n' + source, encoding="utf8")
+        for extra in ([], ["--printer", "bambu_a1_mini"]):
+            with self.subTest(extra):
+                proc = subprocess.run(
+                    [sys.executable, str(STUDIO_PATH), str(self.project_dir), "--geospec", *extra],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout)["bedMm"][0], 180 if extra else 256)
+                self.assertIn("loading", proc.stderr)
+                self.assertEqual(proc.stderr.count("building"), 1)
     def test_cli_export_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "cli_demo"

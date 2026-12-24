@@ -47,7 +47,7 @@ GeoSpec sweeps multi-joint assemblies across pose samples (`checkSweptJoints`, d
 
 ## Dimensions edited in the studio
 
-The studio saves edited dimensions in `revisions.json` (with `revisions.defaults.json`), and they take precedence over the defaults in `model.py`. Changing a default in `model.py` afterwards overrides the saved value of that dimension. Tool results list the dimensions they used in `params`, and those that differ from `model.py` in `savedEdits`. Tell the user before replacing a value they set in the studio.
+The studio saves edited dimensions in `revisions.json` (with `revisions.defaults.json`), and they take precedence over the defaults in `model.py`. Changing a default in `model.py` afterwards overrides the saved value of that dimension. Tool results list the dimensions they used in `params`, and those that differ from `model.py` in `savedEdits`. `schemaReset: true` means `model.py` no longer accepts the saved values, so its defaults were used. Tell the user before replacing a value they set in the studio.
 
 ## `rig.json` & GeoSpec Rules
 

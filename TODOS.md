@@ -34,3 +34,10 @@
 - **Context:** Flagged in `/autoplan` Phase 2 Design Review (`master` @ `743016d`).
 - **Effort:** S (human: ~2 hours / CC: ~10 min)
 - **Depends on / blocked by:** None.
+
+## P3 — QA leftovers from 2026-12-24 (all low severity)
+- **MCP server exits on malformed messages** (functional): send `tools/call` with `params` as a list or string, or `name` as a list. Expected JSON-RPC error -32602.
+- **CLI errors show Python tracebacks** (UX): run `studio.py` on a folder without `model.py`. The exit code is right.
+- **Raw conversion messages** (content): `/slice?infill=abc`, rig.json `"minWallMm": "thick"`, and a joint with equal limits.
+- **Imperial units leave volumes in cm³** (content): Display → Imperial, then open Parts.
+- **Joint combinations beyond the first four** (functional): `_sample_swept_poses` in `geospec.py` tries extreme combinations for four joints only; later joints are swept one at a time.

@@ -85,8 +85,8 @@ def _eval_project(
 
 
 def _params_report(session: studio.ModelSession, scene: dict[str, Any]) -> dict[str, Any]:
-    """Say which dimensions a result used, and which of them come from a studio edit instead of model.py."""
-    return {"params": scene["p"], "savedEdits": session.saved_edits()}
+    """Say which dimensions a result used, which come from a studio edit, and whether saved ones had to be set aside."""
+    return {"params": scene["p"], "savedEdits": session.saved_edits(), "schemaReset": session.schema_reset}
 
 
 def _compact_parts(scene: dict[str, Any]) -> list[dict[str, Any]]:
@@ -320,7 +320,8 @@ def capture_views(
     try:
         with sync_playwright() as pw:
             browser = _launch_chromium(pw)
-            page = browser.new_page(viewport={"width": int(width), "height": int(height)})
+            # Without motion no view can catch the camera or the exploded parts on their way to the next one.
+            page = browser.new_page(viewport={"width": int(width), "height": int(height)}, reduced_motion="reduce")
             page.set_default_timeout(15000)
             page.goto(url)
             page.wait_for_selector("#parts")

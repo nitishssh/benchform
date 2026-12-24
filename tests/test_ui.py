@@ -331,14 +331,22 @@ def main() -> None:
                 page.wait_for_selector("#pcbExpand")
                 assert "52" in page.locator("#side").inner_text()
                 page.locator("#pcbExpand").click()
+                # Regression: ISSUE-011 — Expand 2D drew the board at the 16px size of a toolbar icon
+                # Found by /qa on 2026-12-24
+                # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+                board, modal = page.locator(".pcb-svg-modal svg").bounding_box(), page.locator("#popup").bounding_box()
+                assert board["width"] > 0.9 * modal["width"] and board["height"] > 200, (board, modal)
+                assert modal["y"] + modal["height"] <= page.viewport_size["height"], modal
                 page.wait_for_selector("#popup.modal-2d")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(150)
 
                 # Toggle 3D PCB board mesh
-                if page.locator("#pcb3d").count():
-                    page.locator("#pcb3d").click()
-                    page.wait_for_timeout(350)
+                page.locator("#pcb").click()  # Escape closed the panel along with the enlarged board
+                page.locator("#showPcb3d").click()
+                page.wait_for_timeout(350)
+                assert page.locator("#showPcb3d").is_checked()
+                assert "fallback" not in page.locator("#side").inner_text(), "the board's own 3D model must load"
 
                 # Open Checks panel -> verify persistent overlay toggle exists
                 page.locator("#checks").click()

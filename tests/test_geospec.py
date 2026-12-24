@@ -263,6 +263,28 @@ class SliceTests(unittest.TestCase):
                 with self.subTest(infill_pct=bad_inf), self.assertRaises(ValueError):
                     gs.slice_plate_analysis(*ev, studio.pack_plate, infill_pct=bad_inf)
 
+    # Regression: ISSUE-004 — the size check used a fixed 256 mm cube whatever printer was chosen
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_size_limit_follows_the_printer_bed(self) -> None:
+        for size, print_rig, limit, fits in (
+            (200, {"printer": "bambu_a1_mini"}, None, False),
+            (200, {}, None, True),
+            (300, {}, None, False),
+            (300, {"printer": "voron_350"}, None, True),
+            (100, {"bedMm": [90, 90, 90]}, None, False),
+            (100, {}, [90, 90, 90], False),
+            (300, {}, [400, 400, 400], True),
+        ):
+            with self.subTest(size=size, rig=print_rig, limit=limit):
+                overrides = {"print": print_rig, "geospec": {"maxBoundsMm": limit} if limit else {}}
+                rig = gs._deep_merge(gs.DEFAULT_RIG, overrides)
+                report = gs.run_geospec(*evaluate(box(size, 10, 10)), rig=rig)
+                self.assertEqual((report["summary"]["boundsOk"], report["passed"]), (fits, fits))
+        # A printer chosen for one check (the --printer flag, or a tool's printer argument) counts too.
+        _profile, bed = gs.resolve_bed_dims(gs.DEFAULT_RIG, printer="bambu_a1_mini")
+        report = gs.run_geospec(*evaluate(box(200, 10, 10)), rig=gs.DEFAULT_RIG, bed=bed)
+        self.assertFalse(report["passed"])
     def test_custom_bed_dims_override_from_rig(self) -> None:
         rig = gs._deep_merge(gs.DEFAULT_RIG, {"print": {"bedMm": [120.0, 120.0, 120.0]}})
         with mock.patch.object(gs, "find_orcaslicer_cli", return_value=None):
@@ -306,6 +328,24 @@ class SliceTests(unittest.TestCase):
         self.assertIn("slice_info.config", rep3.get("orcaError") or "")
 
 
+    # Regression: ISSUE-008 — with OrcaSlicer's weight, the filament length still came from the estimate
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_orca_weight_and_filament_length_agree(self) -> None:
+        def slice_ok(cmd, **_kwargs):
+            out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+            info = '<config><metadata key="prediction" value="3600"/><metadata key="weight" value="50"/></config>'
+            with zipfile.ZipFile(out_dir / "plate.gcode.3mf", "w") as zf:
+                zf.writestr("Metadata/slice_info.config", info)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=Path("fake-orca-cli")), mock.patch.object(
+            gs.subprocess, "run", side_effect=slice_ok
+        ):
+            report = gs.slice_plate_analysis(*evaluate(box(20, 20, 10)), studio.pack_plate, run_orca=True)
+        self.assertEqual((report["slicerBackend"], report["estimatedFilamentG"]), ("orcaslicer-cli", 50))
+        # 50 g of 1.24 g/cm3 PLA as 1.75 mm filament
+        self.assertAlmostEqual(report["estimatedFilamentM"], 16.76, places=2)
 class MultiJointAndSweptTests(unittest.TestCase):
     def _two_joint_module(self, *, colliding: bool = False):
         def build(p):
@@ -458,6 +498,27 @@ console.log(JSON.stringify(out));
         with self.assertRaises(ValueError):
             studio.evaluate(cycle_mod, {})
 
+    # Regression: ISSUE-002 — with four or more joints only the first joint's collision was reported
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_every_joint_is_swept_across_its_whole_range(self) -> None:
+        """Each arm hits its own post only near 150 degrees of a 0 to 180 range."""
+        for count, samples in ((1, 41), (6, 7)):
+            parts, joints = [], []
+            for i in range(count):
+                y = 60.0 * i
+                parts.append((f"arm{i}", f"Arm {i}", box(20, 4, 4, (10, y, 0)).val(), "#aabbcc", "print"))
+                parts.append((f"post{i}", f"Post {i}", box(3, 3, 4, (-13.9, y + 8, 0)).val(), "#ddaa55", "print"))
+                joints.append(
+                    {"id": f"j{i}", "name": f"J{i}", "type": "hinge", "axis": [0, 0, 1], "pivotMm": [0, y, 0],
+                     "limits": [0, 180], "parts": [f"arm{i}"]}
+                )
+            module = SimpleNamespace(title="Arms", params={}, steps=[], build=lambda p: parts, joints=joints)
+            rig = gs._deep_merge(gs.DEFAULT_RIG, {"geospec": {"sweptSamples": samples, "maxBoundsMm": [999, 999, 999]}})
+            report = gs.run_geospec(*studio.evaluate(module, {}), rig=rig)
+            hits = sorted(h["partA"] for h in report["sweptInterferences"])
+            self.assertEqual(hits, [f"arm{i}" for i in range(count)], (count, samples))
+            self.assertGreaterEqual(report["summary"]["sweptPosesChecked"], count * (samples - 1))
     def test_swept_pose_interference_fails_and_opt_out_passes(self) -> None:
         mod = self._two_joint_module(colliding=True)
         scene, shapes, meshes = studio.evaluate(mod, {})
@@ -478,6 +539,37 @@ console.log(JSON.stringify(out));
         self.assertTrue(report_skip["passed"], report_skip)
 
 
+class RigFileTests(unittest.TestCase):
+    # Regression: ISSUE-006 — a BOM, a null section or a text keep-out in rig.json stopped the project opening
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def report(self, rig: bytes) -> dict:
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "rig.json").write_bytes(rig)
+            session = studio.ModelSession(Path(td), demo=True)
+            json.dumps(session.scene_payload(), allow_nan=False)
+            return session.geospec_payload()
+
+    def test_harmless_rig_files_open(self) -> None:
+        for rig in (
+            b'\xef\xbb\xbf{"print": {"material": "petg"}}',  # as saved by Notepad and PowerShell
+            b'{"cad": null, "print": null, "geospec": null, "pcb": null}',
+            b'{"pcb": {"keepOutsMm": null}}',
+        ):
+            with self.subTest(rig):
+                self.assertTrue(self.report(rig)["passed"])
+
+    def test_wrong_types_are_named(self) -> None:
+        for section in ("cad", "print", "geospec", "pcb"):
+            with self.subTest(section), self.assertRaisesRegex(ValueError, f"rig.json: '{section}' must be an object"):
+                self.report(json.dumps({section: "text"}).encode())
+
+    def test_a_malformed_keep_out_fails_the_check(self) -> None:
+        for zones in (["usb"], [None], [[1, 2]], "usb"):
+            with self.subTest(zones):
+                report = self.report(json.dumps({"pcb": {"keepOutsMm": zones}}).encode())
+                self.assertFalse(report["passed"])
+                self.assertEqual({e["check"] for e in report["errors"]}, {"keepOut"})
 class PrintSettingsTests(unittest.TestCase):
     def session(self, td: str, print_rig: dict) -> studio.ModelSession:
         root = Path(td)

@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import gzip
 import io
 import json
@@ -26,7 +28,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 from xml.sax.saxutils import escape as xml_escape
 
 import cadquery as cq
@@ -449,20 +451,32 @@ def _print_rotations(raw: Any, roles: dict[str, str]) -> dict[str, list[float]]:
     return rotations
 
 
-def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Validate parameters, build CadQuery shapes, tessellate meshes, and simulate multi-joint motion."""
-    if not isinstance(p, dict) or p.keys() != m.params.keys():
-        raise ValueError("Parameter list changed. Start a new revision file.")
+def check_params(m: SimpleNamespace, p: dict[str, Any]) -> None:
+    """Raise ValueError unless p has exactly the model's parameters, each a number within its range."""
+    if not isinstance(p, dict):
+        raise ValueError("Dimensions must be an object of names and values.")
+    if unknown := [k for k in p if k not in m.params]:
+        raise ValueError(f"Unknown dimension {unknown[0]!r}. model.py has: {', '.join(m.params) or 'none'}.")
+    if missing := [k for k in m.params if k not in p]:
+        raise ValueError(f"Missing dimension {missing[0]!r}.")
     for key, (label, _default, lo, hi, _step) in m.params.items():
         val = p[key]
         if type(val) not in (float, int) or not math.isfinite(val) or not lo <= val <= hi:
             raise ValueError(f"{label} must be within {lo} to {hi} mm (got {val!r}).")
 
+
+def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Validate parameters, build CadQuery shapes, tessellate meshes, and simulate multi-joint motion."""
+    check_params(m, p)
+
     parts: list[dict[str, Any]] = []
     shapes: dict[str, Any] = {}
     meshes: dict[str, Any] = {}
 
-    for key, name, shape, color, role in m.build(p):
+    built = list(m.build(p) or [])
+    if not built:
+        raise ValueError("build(p) returned no parts, so there is nothing to show or check.")
+    for key, name, shape, color, role in built:
         if not PART_KEY_RE.fullmatch(key):
             raise ValueError(
                 f"Invalid part key {key!r}: must start with a lowercase letter and contain only a-z, 0-9, _, -."
@@ -698,6 +712,22 @@ def _merge_new_defaults(
     return [*versions, {**latest, **changed}] if changed else versions
 
 
+def _saved_or_defaults(
+    m: SimpleNamespace, versions: list[dict[str, Any]], run: Callable[[SimpleNamespace, dict[str, Any]], Any]
+) -> tuple[list[dict[str, Any]], Any, bool]:
+    """Run the newest version, or model.py's defaults when model.py no longer accepts it.
+
+    Returns the versions to use, what ``run`` returned, and whether the defaults had to replace them.
+    """
+    defaults = _default_params(m)
+    try:
+        return versions, run(m, versions[-1]), False
+    except ValueError:
+        if versions[-1] == defaults:
+            raise
+        return [defaults], run(m, defaults), True
+
+
 def _has_pcb_declared(rig: dict[str, Any]) -> bool:
     pcb = rig.get("pcb") or {}
     return bool(
@@ -751,9 +781,11 @@ class ModelSession:
         else:
             self.versions = [_default_params(self.module)]
 
-        self._result: tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None = (
-            evaluate(self.module, self.versions[-1]) if eager_eval else None
-        )
+        # True while the defaults stand in for saved versions that model.py no longer accepts.
+        self.versions, _, self.schema_reset = _saved_or_defaults(self.module, self.versions, check_params)
+        self._result: tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None = None
+        if eager_eval:
+            self.ensure_result()
         self._bundle_cache: dict[tuple[Any, int, tuple[float, float, float]], bytes] = {}
         self._parts_zip_cache: dict[tuple[Any, int, tuple[float, float, float]], bytes] = {}
         self._geospec_cache: dict[tuple[Any, int, bool | None], dict[str, Any]] = {}
@@ -772,8 +804,21 @@ class ModelSession:
         """Lazily evaluate the current revision if constructed with eager_eval=False."""
         with self._lock:
             if self._result is None:
-                self._result = evaluate(self.module, self.versions[-1])
+                self.versions, self._result, reset = _saved_or_defaults(self.module, self.versions, evaluate)
+                self.schema_reset = self.schema_reset or reset
             return self._result
+
+    def _backup_history(self) -> None:
+        """Keep saved versions, unless the file only holds the defaults an earlier reset wrote."""
+        if not self.history_path.exists():
+            return
+        try:
+            versions = json.loads(self.history_path.read_text(encoding="utf8"))
+            if versions == [self._baseline(versions)]:
+                return
+        except (json.JSONDecodeError, LookupError, TypeError):
+            pass  # unreadable, so keep a copy
+        shutil.copyfile(self.history_path, self.root / "revisions.bak.json")
 
     def _invalidate_cache(self) -> None:
         self._bundle_cache.clear()
@@ -924,7 +969,7 @@ class ModelSession:
             )
             if reloaded:
                 payload["reloaded"] = True
-            if schema_reset:
+            if schema_reset or self.schema_reset:
                 payload["schemaReset"] = True
             return payload
 
@@ -932,11 +977,11 @@ class ModelSession:
         """Return the GeoSpec report for the current revision without holding _lock during OCCT checks."""
         with self._geospec_lock:
             with self._lock:
+                scene, shapes, meshes = self.ensure_result()  # first: it can change the version count
                 key = (self._model_sig, len(self.versions), check_swept)
                 cached = self._geospec_cache.get(key)
                 if cached is not None:
                     return cached
-                scene, shapes, meshes = self.ensure_result()
                 rig = self.effective_rig(scene)
                 mtime = self._combined_mtime()
             report = gs.run_geospec(scene, shapes, meshes, rig=rig, check_swept=check_swept)
@@ -959,6 +1004,7 @@ class ModelSession:
         """Return cached plate slicing telemetry (<15ms analytical by default) without holding _lock."""
         with self._slice_lock:
             with self._lock:
+                scene, shapes, meshes = self.ensure_result()  # first: it can change the version count
                 sig = self._model_sig
                 rev = len(self.versions)
                 cache_key = (sig, rev, printer, material, layer_height_mm, infill_pct, bool(run_orca))
@@ -966,7 +1012,6 @@ class ModelSession:
                 if cached is not None:
                     self._slice_cache.move_to_end(cache_key)
                     return cached
-                scene, shapes, meshes = self.ensure_result()
                 rig = self.effective_rig(scene)
                 mtime = self._combined_mtime()
             report = gs.slice_plate_analysis(
@@ -996,13 +1041,19 @@ class ModelSession:
         with self._lock:
             if expected_revision != len(self.versions):
                 raise ValueError("Reload to get the latest revision.")
+            if self.model_changed():
+                # Saving would keep serving the old model.py and overwrite versions another studio saved.
+                raise ValueError("The design changed on disk. Reload before saving.")
             candidate = evaluate(self.module, params)
             if params != self.versions[-1]:
                 next_versions = self.versions + [params]
+                if self.schema_reset:
+                    self._backup_history()
                 # Baseline first: a history newer than its baseline would undo this edit on the next load.
                 _atomic_write_json(self.baseline_path, _default_params(self.module))
                 _atomic_write_json(self.history_path, next_versions)
                 self.versions = next_versions
+                self.schema_reset = False
                 self._model_sig = self._current_sig()
             self._result = candidate
             self._invalidate_cache()
@@ -1016,7 +1067,6 @@ class ModelSession:
             new_module = _load_model_module(new_model_path, new_rig)
             defaults = _default_params(new_module)
 
-            schema_reset = False
             next_versions = self.versions
             if self.history_path.exists():
                 try:
@@ -1028,21 +1078,9 @@ class ModelSession:
             elif next_versions[-1].keys() == defaults.keys():
                 next_versions = [defaults]  # nothing saved, so model.py decides
 
-            if next_versions[-1].keys() == new_module.params.keys():
-                try:
-                    candidate = evaluate(new_module, next_versions[-1])
-                except ValueError:
-                    candidate = evaluate(new_module, defaults)
-                    next_versions = [defaults]
-                    schema_reset = True
-            else:
-                candidate = evaluate(new_module, defaults)
-                next_versions = [defaults]
-                schema_reset = True
-
+            next_versions, candidate, schema_reset = _saved_or_defaults(new_module, next_versions, evaluate)
             if schema_reset and self.history_path.exists():
-                backup = self.root / "revisions.bak.json"
-                shutil.copyfile(self.history_path, backup)
+                self._backup_history()
                 _atomic_write_json(self.baseline_path, defaults)
                 _atomic_write_json(self.history_path, next_versions)
 
@@ -1050,6 +1088,7 @@ class ModelSession:
             self.model_path = new_model_path
             self.module = new_module
             self.versions = next_versions
+            self.schema_reset = False
             self._model_sig = self._current_sig()
             self._result = candidate
             self._invalidate_cache()
@@ -1097,7 +1136,8 @@ class ModelSession:
 
 class StudioHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows this flag lets two studios bind the same port, and requests reach only one of them.
+    allow_reuse_address = sys.platform != "win32"
 
 
 def _resolve_safe_pcb_asset(project_root: Path, raw_name: str) -> tuple[Path | None, str | None, int]:
@@ -1309,10 +1349,19 @@ def main() -> None:
         print(json.dumps(report, indent=2, allow_nan=False))
         raise SystemExit(0 if report.get("passed") else 1)
 
-    session = ModelSession(args.project, demo=args.demo)
+    # model.py may print, and callers read the report or the URL from stdout.
+    with contextlib.redirect_stdout(sys.stderr):
+        session = ModelSession(args.project, demo=args.demo)
+    if session.schema_reset:
+        print(
+            "Saved dimensions in revisions.json no longer fit model.py; using model.py's defaults. "
+            "The next save keeps the old file as revisions.bak.json.",
+            file=sys.stderr,
+        )
     if args.geospec:
-        report = session.geospec_payload()
-        if args.printer:
+        if not args.printer:
+            report = session.geospec_payload()
+        else:
             scene, shapes, meshes = session.ensure_result()
             _profile, bed = gs.resolve_bed_dims(session.rig, printer=args.printer)
             report = gs.run_geospec(scene, shapes, meshes, rig=session.effective_rig(scene), bed=bed)
@@ -1329,7 +1378,13 @@ def main() -> None:
     host_ref = [""]
     handler_cls = make_handler(session, prefix, host_ref)
 
-    with StudioHTTPServer(("127.0.0.1", args.port), handler_cls) as server:
+    try:
+        server = StudioHTTPServer(("127.0.0.1", args.port), handler_cls)
+    except OSError as exc:
+        problem = "is already in use" if exc.errno == errno.EADDRINUSE else f"cannot be opened ({exc.strerror})"
+        raise SystemExit(f"Port {args.port} {problem}. Choose another --port, or omit it to use a free one.")
+
+    with server:
         host_ref[0] = f"127.0.0.1:{server.server_port}"
         url = f"http://{host_ref[0]}{prefix}"
         print(url, flush=True)

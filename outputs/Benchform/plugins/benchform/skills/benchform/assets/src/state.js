@@ -57,6 +57,9 @@ export const toggle = (id, title, checked) =>
 export const click = (id, f) => { const b = $('#' + id); if (b) b.onclick = f }
 export const bind = (sel, k, fn) => all(sel).forEach(b => (b.onclick = () => fn(b.dataset[k], b)))
 
+// People who turn animation off, and capture_views, get each new view at once.
+export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+
 export const easeOutCubic = t => 1 - Math.pow(1 - t, 3)
 export const easeInOutQuart = t => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2)
 

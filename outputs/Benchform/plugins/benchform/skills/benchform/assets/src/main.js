@@ -1,7 +1,7 @@
 import { isLive, liveBar, liveKey, livePanel, stopLive, enterLive } from './reachy.js'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { S, actions, agentRequest, $, all, bind, btn, click, copyText, dispose, easeInOutQuart, esc, fmt, icon, invalidate, line, paths, size, tabs, tell, toggle, unitMenu, units, wireUnits } from './state.js'
+import { S, actions, agentRequest, $, all, bind, btn, click, copyText, dispose, easeInOutQuart, esc, fmt, icon, invalidate, line, paths, reducedMotion, size, tabs, tell, toggle, unitMenu, units, wireUnits } from './state.js'
 import { anyJointMoved, applyJointPoseToMesh, getJoints, hasJoints, renderJointSlidersHtml, resetJointValues, setPoseFromMotionFrame, syncJointReadouts, wireJointSliders } from './joints.js'
 import { applyPcbClipping, clearPcb3d, ensurePcb3d, hasPcb, pcbPanel } from './pcb.js'
 import { checksPanel, issueList, loadChecks, openChecks, paintChecks, rebuildGeoSpecMarks } from './checks.js'
@@ -15,7 +15,7 @@ function gridStep() {
 }
 
 function animateCamera(toPos, toTarget, toZoom = 1, duration = 420) {
-  if (!S.cameraReady || duration <= 0) {
+  if (!S.cameraReady || duration <= 0 || reducedMotion.matches) {
     S.camTween = null; S.camera.position.copy(toPos); S.controls.target.copy(toTarget); S.camera.zoom = toZoom
     S.cameraReady = true; frame(); S.controls.update(); return
   }
@@ -267,7 +267,7 @@ async function load(p) {
     const r = await fetch(p ? 'save' : 'scene', p ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p, revision: S.model.versions.length }) } : {})
     const data = await r.json(); if (!r.ok) throw Error(data.error)
     if (!S.model && data.parts.length) S.expanded.add(data.parts[0].id)
-    S.model = data; S.draft = null; setStale(data.modelChanged); draw(); tell(p ? 'Saved · v' + S.model.versions.length : '')
+    S.model = data; S.draft = null; setStale(data.modelChanged); draw(); tell(p ? 'Saved · v' + S.model.versions.length : data.schemaReset ? 'Saved dimensions no longer fit model.py · using its defaults' : '')
     if (!p && ['#try', '#workshop'].includes(location.hash)) queueMicrotask(() => switchMode(1))
   } catch (e) { tell(e.message, S.model ? 4200 : 0) }
   finally { S.busy = false; S.side.inert = false }
@@ -741,7 +741,7 @@ function init() {
       S.dampingTicks--; S.controls.update()
     }
     if (animExplode) {
-      S.explodeCurrent += (S.explosion - S.explodeCurrent) * 0.18
+      S.explodeCurrent += (S.explosion - S.explodeCurrent) * (reducedMotion.matches ? 1 : 0.18)
       if (Math.abs(S.explosion - S.explodeCurrent) <= 0.2) S.explodeCurrent = S.explosion
       frame(); refresh()
     }

@@ -29,7 +29,6 @@ LIMIT_EPS_MM = 1e-3  # a dimension exactly at its limit passes
 CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
-MAX_SWEPT_POSES = 25
 MIN_SUGGEST_OVERHANG_PCT = 5.0
 # As modelled, upside down, then each of the four sides down
 SIDES_DOWN = ([0, 0, 0], [180, 0, 0], [90, 0, 0], [-90, 0, 0], [0, 90, 0], [0, -90, 0])
@@ -74,7 +73,7 @@ DEFAULT_RIG: dict[str, Any] = {
         "minWallMm": 0.8,
         "maxOverhangPct": 35.0,
         "ignorePairs": [],
-        "maxBoundsMm": [256.0, 256.0, 256.0],
+        "maxBoundsMm": None,  # the printer's bed
     },
     "pcb": {
         "entry": None,
@@ -269,12 +268,22 @@ def load_rig(project_dir: Path, *, placement_override: dict[str, Any] | None = N
         rig["_rigPath"] = str(rig_path)
         return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
     try:
-        raw = json.loads(rig_path.read_text(encoding="utf8"))
+        raw = json.loads(rig_path.read_text(encoding="utf-8-sig"))  # Notepad and PowerShell add a BOM
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid JSON in {rig_path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"{rig_path} must be a JSON object.")
+    for section in ("cad", "print", "geospec", "pcb"):
+        if raw.get(section) is None:
+            raw.pop(section, None)
+        elif not isinstance(raw[section], dict):
+            raise ValueError(f"rig.json: '{section}' must be an object (got {raw[section]!r}).")
     rig = _deep_merge(DEFAULT_RIG, raw)
+    zones = rig["pcb"].get("keepOutsMm") or []
+    # A zone that is not an object keeps its text as the name, so the keep-out check reports it.
+    rig["pcb"]["keepOutsMm"] = [
+        z if isinstance(z, dict) else {"name": str(z)} for z in (zones if isinstance(zones, list) else [zones])
+    ]
     rig["_hasRigFile"] = True
     rig["_rigPath"] = str(rig_path)
     return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
@@ -537,7 +546,10 @@ def _part_ancestor_chain(joints: list[dict[str, Any]]) -> dict[str, tuple[str, .
 
 
 def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[dict[str, float]]:
-    """Generate up to MAX_SWEPT_POSES deterministic poses: per-joint sweeps, extreme corners, and motion key poses."""
+    """Generate deterministic poses: extreme corners, every joint's full sweep, and motion key poses.
+
+    No overall cap: dropping poses would leave a joint unchecked while the report still passes.
+    """
     joints = scene.get("joints") or []
     if not joints or samples_per_joint <= 0:
         return []
@@ -546,8 +558,6 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
     poses: list[dict[str, float]] = []
 
     def add_pose(p: dict[str, float]) -> None:
-        if len(poses) >= MAX_SWEPT_POSES:
-            return
         sig = tuple((k, round(float(v), 4)) for k, v in sorted(p.items()))
         if sig in seen:
             return
@@ -575,13 +585,13 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
 
     # 3. Key trajectory poses from MuJoCo motion if present
     qpos_frames = (scene.get("motion") or {}).get("qpos") or []
-    if qpos_frames and len(poses) < MAX_SWEPT_POSES:
+    if qpos_frames:
         step = max(1, len(qpos_frames) // 5)
         for frame in qpos_frames[::step]:
             if len(frame) == len(joints):
                 add_pose({j["id"]: float(v) for j, v in zip(joints, frame)})
 
-    return poses[:MAX_SWEPT_POSES]
+    return poses
 
 
 def check_swept_joints(
@@ -1205,7 +1215,6 @@ def slice_plate_analysis(
     layers = max(1, math.ceil(max_z / layer_h))
     fill_frac = min(1.0, 0.34 + 0.66 * (infill / 100.0))
     mass_g = round(total_vol_cm3 * mat["density"] * fill_frac, 2)
-    filament_m = round(mass_g / (mat["density"] * math.pi * 0.875 * 0.875), 2)
     est_minutes = max(4, round(total_vol_cm3 * (0.2 / layer_h) * (0.55 + 0.45 * infill / 100.0) * 1.65 / mat["speed"] + 4))
 
     part_reports: list[dict[str, Any]] = []
@@ -1302,6 +1311,7 @@ def slice_plate_analysis(
                                     if orca_info.get("estimatedSeconds"):
                                         est_minutes = max(1, round(float(orca_info["estimatedSeconds"]) / 60.0))
 
+    filament_m = round(mass_g / (mat["density"] * math.pi * 0.875 * 0.875), 2)
     return {
         "passed": fits,
         "fitError": fit_error,
