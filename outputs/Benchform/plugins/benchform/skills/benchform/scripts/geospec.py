@@ -29,7 +29,6 @@ LIMIT_EPS_MM = 1e-3  # a dimension exactly at its limit passes
 CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
-MAX_SWEPT_POSES = 25
 MIN_SUGGEST_OVERHANG_PCT = 5.0
 # As modelled, upside down, then each of the four sides down
 SIDES_DOWN = ([0, 0, 0], [180, 0, 0], [90, 0, 0], [-90, 0, 0], [0, 90, 0], [0, -90, 0])
@@ -537,7 +536,10 @@ def _part_ancestor_chain(joints: list[dict[str, Any]]) -> dict[str, tuple[str, .
 
 
 def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[dict[str, float]]:
-    """Generate up to MAX_SWEPT_POSES deterministic poses: per-joint sweeps, extreme corners, and motion key poses."""
+    """Generate deterministic poses: extreme corners, every joint's full sweep, and motion key poses.
+
+    No overall cap: dropping poses would leave a joint unchecked while the report still passes.
+    """
     joints = scene.get("joints") or []
     if not joints or samples_per_joint <= 0:
         return []
@@ -546,8 +548,6 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
     poses: list[dict[str, float]] = []
 
     def add_pose(p: dict[str, float]) -> None:
-        if len(poses) >= MAX_SWEPT_POSES:
-            return
         sig = tuple((k, round(float(v), 4)) for k, v in sorted(p.items()))
         if sig in seen:
             return
@@ -575,13 +575,13 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
 
     # 3. Key trajectory poses from MuJoCo motion if present
     qpos_frames = (scene.get("motion") or {}).get("qpos") or []
-    if qpos_frames and len(poses) < MAX_SWEPT_POSES:
+    if qpos_frames:
         step = max(1, len(qpos_frames) // 5)
         for frame in qpos_frames[::step]:
             if len(frame) == len(joints):
                 add_pose({j["id"]: float(v) for j, v in zip(joints, frame)})
 
-    return poses[:MAX_SWEPT_POSES]
+    return poses
 
 
 def check_swept_joints(

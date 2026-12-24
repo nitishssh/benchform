@@ -458,6 +458,27 @@ console.log(JSON.stringify(out));
         with self.assertRaises(ValueError):
             studio.evaluate(cycle_mod, {})
 
+    # Regression: ISSUE-002 — with four or more joints only the first joint's collision was reported
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_every_joint_is_swept_across_its_whole_range(self) -> None:
+        """Each arm hits its own post only near 150 degrees of a 0 to 180 range."""
+        for count, samples in ((1, 41), (6, 7)):
+            parts, joints = [], []
+            for i in range(count):
+                y = 60.0 * i
+                parts.append((f"arm{i}", f"Arm {i}", box(20, 4, 4, (10, y, 0)).val(), "#aabbcc", "print"))
+                parts.append((f"post{i}", f"Post {i}", box(3, 3, 4, (-13.9, y + 8, 0)).val(), "#ddaa55", "print"))
+                joints.append(
+                    {"id": f"j{i}", "name": f"J{i}", "type": "hinge", "axis": [0, 0, 1], "pivotMm": [0, y, 0],
+                     "limits": [0, 180], "parts": [f"arm{i}"]}
+                )
+            module = SimpleNamespace(title="Arms", params={}, steps=[], build=lambda p: parts, joints=joints)
+            rig = gs._deep_merge(gs.DEFAULT_RIG, {"geospec": {"sweptSamples": samples, "maxBoundsMm": [999, 999, 999]}})
+            report = gs.run_geospec(*studio.evaluate(module, {}), rig=rig)
+            hits = sorted(h["partA"] for h in report["sweptInterferences"])
+            self.assertEqual(hits, [f"arm{i}" for i in range(count)], (count, samples))
+            self.assertGreaterEqual(report["summary"]["sweptPosesChecked"], count * (samples - 1))
     def test_swept_pose_interference_fails_and_opt_out_passes(self) -> None:
         mod = self._two_joint_module(colliding=True)
         scene, shapes, meshes = studio.evaluate(mod, {})
