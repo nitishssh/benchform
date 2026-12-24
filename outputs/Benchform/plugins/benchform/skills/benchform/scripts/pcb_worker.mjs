@@ -39,7 +39,7 @@ function collectSearchRoots(projectDir) {
   const push = (p) => {
     if (!p) return;
     const resolved = path.resolve(p);
-    if (!seen.has(resolved) && fs.existsSync(resolved)) {
+    if (!seen.has(resolved)) {
       seen.add(resolved);
       roots.push(resolved);
     }

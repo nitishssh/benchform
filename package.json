@@ -1,6 +1,6 @@
 {
   "name": "benchform-workspace",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "private": true,
   "license": "MIT",
   "description": "Development workspace, bundler, packager, and test runner for Benchform",

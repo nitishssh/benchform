@@ -6,6 +6,7 @@
 #   "mujoco==3.3.7",
 #   "networkx==3.5",
 #   "lxml==6.0.2",
+#   "python-fcl==0.7.0.11",
 #   "playwright>=1.49.0",
 # ]
 # ///
@@ -14,6 +15,7 @@
 from __future__ import annotations
 
 import base64
+import faulthandler
 import json
 import os
 import queue
@@ -22,8 +24,9 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -284,6 +287,7 @@ def _launch_chromium(pw: Any) -> Any:
 @tool
 def capture_views(
     project: str,
+    params: dict[str, float] | None = None,
     views: list[str] | None = None,
     width: int = 960,
     height: int = 640,
@@ -300,9 +304,18 @@ def capture_views(
     if unknown:
         raise ValueError(f"Unknown views: {unknown}. Valid views: {sorted(valid_views)}")
 
-    session = _get_session(project, eager_eval=True)
+    if params:
+        # The studio page draws the newest version. This session has the variant as one more, and it is never saved.
+        session = studio.ModelSession(Path(project), eager_eval=False)
+        saved_edits = session.saved_edits()
+        session.versions.append({**session.versions[-1], **params})
+    else:
+        session = _get_session(project)
+        saved_edits = session.saved_edits()
+    scene = session.ensure_result()[0]
     geospec_report = session.geospec_payload()
-    out_folder = Path(output_dir).resolve() if output_dir else (session.root / ".benchform" / "views")
+    views_folder = session.root / ".benchform" / "views"
+    out_folder = Path(output_dir).resolve() if output_dir else views_folder / "variant" if params else views_folder
     out_folder.mkdir(parents=True, exist_ok=True)
 
     prefix = f"/{secrets.token_urlsafe(16)}/"
@@ -330,6 +343,8 @@ def capture_views(
                 if view == "bed":
                     page.locator("nav button").nth(2).click()
                     page.wait_for_selector("#bview-bed")
+                    # The final numbers can take OrcaSlicer a while. The time limit of the call covers this wait.
+                    page.wait_for_selector("body:not([data-slicing])", timeout=0)
                     if page.locator("#side").is_visible():
                         page.locator("#steps").click()
                     page.wait_for_timeout(550)
@@ -377,7 +392,9 @@ def capture_views(
 
     summary = {
         "project": str(session.root),
-        "title": session.ensure_result()[0]["title"],
+        "title": scene["title"],
+        "params": scene["p"],
+        "savedEdits": saved_edits,
         "views": saved,
         "geospecPassed": geospec_report["passed"],
         "geospecSummary": geospec_report["summary"],
@@ -389,6 +406,25 @@ def capture_views(
         "durationMs": round((time.perf_counter() - started) * 1000, 1),
     }
     return [json.dumps(summary, indent=2, allow_nan=False), *image_blocks]
+
+
+@contextmanager
+def _traced(limit: float) -> Iterator[None]:
+    """Print where a call is when its time runs out. mcp_server.py ends this process 1 s later and passes that on."""
+
+    def show() -> None:
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.dump_traceback()
+
+    timer = threading.Timer(limit, show)  # the design stands still while a Python thread reads its stack
+    timer.daemon = True
+    timer.start()
+    faulthandler.dump_traceback_later(limit + 0.5)  # but a busy CAD kernel blocks every Python thread
+    try:
+        yield
+    finally:
+        timer.cancel()
+        faulthandler.cancel_dump_traceback_later()
 
 
 def serve() -> None:
@@ -403,12 +439,14 @@ def serve() -> None:
         os._exit(0)
 
     threading.Thread(target=read, daemon=True).start()
+    faulthandler.enable()  # a crash in the CAD kernel prints the line of model.py that led to it
     out.write(json.dumps({"ready": True}) + "\n")
     out.flush()
     while True:
         request = json.loads(requests.get())
         try:
-            reply = {"id": request["id"], "result": TOOLS[request["tool"]](**request["args"])}
+            with _traced(request["limit"]):
+                reply = {"id": request["id"], "result": TOOLS[request["tool"]](**request["args"])}
         except Exception as exc:
             reply = {"id": request["id"], "error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply) + "\n")

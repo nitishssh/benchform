@@ -23,6 +23,7 @@ import urllib.parse
 import webbrowser
 import zipfile
 from collections import OrderedDict
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -957,7 +958,7 @@ class ModelSession:
         run_orca: bool = False,
     ) -> dict[str, Any]:
         """Return cached plate slicing telemetry (<15ms analytical by default) without holding _lock."""
-        with self._slice_lock:
+        with self._slice_lock if run_orca else nullcontext():  # one OrcaSlicer at a time; estimates never wait for it
             with self._lock:
                 sig = self._model_sig
                 rev = len(self.versions)

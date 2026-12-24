@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["cadquery==2.6.1","trimesh==4.9.0","mujoco==3.3.7","networkx==3.5","lxml==6.0.2"]
+# dependencies = ["cadquery==2.6.1","trimesh==4.9.0","mujoco==3.3.7","networkx==3.5","lxml==6.0.2","python-fcl==0.7.0.11"]
 # ///
 """GeoSpec pass/fail tests: a report may only pass when every limit holds and every check completed."""
 
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import sys
 import tempfile
 import threading
@@ -270,40 +271,134 @@ class SliceTests(unittest.TestCase):
         self.assertTrue(report["fitError"])
         self.assertFalse(report["passed"])
 
-    def test_orca_errors_populated_on_nonzero_timeout_and_corrupt_xml(self) -> None:
-        ev = evaluate(box(20, 20, 10))
-        fake_orca = Path("fake-orca-cli")
 
-        # 1. Non-zero exit
-        fake_proc = SimpleNamespace(returncode=2, stdout="", stderr="orca exploded")
-        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
-            gs.subprocess, "run", return_value=fake_proc
+class OrcaTests(unittest.TestCase):
+    """OrcaSlicer is a separate program. These use a stand-in that gets the same files and leaves the same results."""
+
+    A1, X1C = "Bambu Lab A1 0.4 nozzle", "Bambu Lab X1 Carbon 0.4 nozzle"
+    PRESETS = {
+        "BBL/machine/common.json": {"machine_start_gcode": "G28", "nozzle_diameter": ["0.4"]},
+        f"BBL/machine/{A1}.json": {"inherits": "common", "default_print_profile": "0.20mm Standard @BBL A1"},
+        "BBL/process/0.20mm Standard @BBL A1.json": {"layer_height": "0.2", "sparse_infill_density": "15%"},
+        "BBL/filament/Bambu PLA Basic @base.json": {"filament_type": ["PLA"]},
+        "BBL/filament/Bambu PLA Basic @BBL X1C.json": {"compatible_printers": [X1C]},
+        "BBL/filament/Bambu PLA Basic @BBL A1.json": {
+            "inherits": "Bambu PLA Basic @base",
+            "compatible_printers": [A1],
+        },
+        "OrcaFilamentLibrary/filament/Generic TPU @System.json": {"filament_type": ["TPU"], "compatible_printers": []},
+    }
+    RESULT = (
+        '<config><plate><metadata key="prediction" value="4860"/><metadata key="weight" value="5.34"/>'
+        '<filament id="1" used_m="1.76" used_g="5.34"/></plate></config>'
+    )
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.orca = self.root / "bin" / "orca-slicer"
+        self.write_presets(self.root / "share" / "OrcaSlicer" / "profiles")
+        # OrcaSlicer settings on the computer that runs the tests must not matter
+        nowhere = str(self.root / "nowhere")
+        for patch in (
+            mock.patch.object(gs.Path, "home", return_value=Path(nowhere)),
+            mock.patch.dict(gs.os.environ, {"APPDATA": nowhere, "XDG_CONFIG_HOME": nowhere}),
+            mock.patch.object(gs, "find_orcaslicer_cli", return_value=self.orca),
         ):
-            rep1 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
-        self.assertEqual(rep1["slicerBackend"], "benchform-analytical")
-        self.assertIn("orca exploded", rep1.get("orcaError") or "")
+            patch.start()
+            self.addCleanup(patch.stop)
 
-        # 2. Timeout
-        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
-            gs.subprocess, "run", side_effect=gs.subprocess.TimeoutExpired("orca", 10)
+    def write_presets(self, profiles: Path) -> None:
+        for name, preset in self.PRESETS.items():
+            path = profiles / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"name": path.stem, **preset}), encoding="utf8")
+
+    def stand_in(self, command: list[str], *, cwd: Path, **_kwargs) -> SimpleNamespace:
+        self.command, self.folder = command, cwd
+        self.presets = {k: json.loads((cwd / f"{k}.json").read_text()) for k in ("machine", "process", "filament")}
+        with zipfile.ZipFile(cwd / "plate.gcode.3mf", "w") as zf:
+            zf.writestr("Metadata/slice_info.config", self.RESULT)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def slice(self, run=None, shapes=(box(8, 8, 125),), **options) -> dict:
+        with mock.patch.object(gs.subprocess, "run", side_effect=run or self.stand_in):
+            return gs.slice_plate_analysis(*evaluate(*shapes), studio.pack_plate, **options)
+
+    def assert_estimate(self, report: dict, reason: str) -> None:
+        self.assertEqual(report["slicerBackend"], "benchform-analytical")
+        self.assertIsNone(report["orcaPresets"])
+        self.assertIn(reason, report["orcaError"])
+        self.assertIn("rough estimates", report["orcaError"])
+
+    def test_reports_the_time_weight_and_length_that_orca_found(self) -> None:
+        report = self.slice()
+        self.assertEqual(report["slicerBackend"], "orcaslicer-cli")
+        self.assertIsNone(report["orcaError"])
+        numbers = [report[f"estimated{k}"] for k in ("PrintMinutes", "FilamentG", "FilamentM")]
+        self.assertEqual(numbers, [81, 5.34, 1.76])
+        self.assertEqual(report["orcaPresets"]["filament"], "Bambu PLA Basic @BBL A1")
+
+    def test_passes_complete_presets_and_the_chosen_settings(self) -> None:
+        self.slice(layer_height_mm=0.16, infill_pct=30)
+        machine, process, filament = (self.presets[k] for k in ("machine", "process", "filament"))
+        self.assertEqual((machine["machine_start_gcode"], machine["type"]), ("G28", "machine"))
+        self.assertEqual((process["layer_height"], process["sparse_infill_density"]), ("0.16", "30%"))
+        self.assertEqual(process["compatible_printers"], [self.A1])
+        self.assertEqual(filament["filament_type"], ["PLA"])
+        self.assertFalse(any("inherits" in preset for preset in self.presets.values()))
+
+    def test_keeps_the_layout_and_leaves_no_files_behind(self) -> None:
+        self.slice()
+        options = dict(zip(self.command, self.command[1:]))
+        self.assertEqual((options["--arrange"], options["--orient"]), ("0", "0"))
+        self.assertFalse(self.folder.exists())
+
+    def test_uses_the_generic_filament_when_the_brand_has_none(self) -> None:
+        self.assertEqual(self.slice(material="tpu")["orcaPresets"]["filament"], "Generic TPU @System")
+
+    def test_finds_presets_in_the_settings_folder(self) -> None:
+        self.orca = self.root / "elsewhere" / "OrcaSlicer.AppImage"
+        settings = self.root / "settings"
+        self.write_presets(settings / "OrcaSlicer" / "system")
+        with (
+            mock.patch.object(gs, "find_orcaslicer_cli", return_value=self.orca),
+            mock.patch.dict(gs.os.environ, {"XDG_CONFIG_HOME": str(settings)}),
         ):
-            rep2 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
-        self.assertIn("timed out", (rep2.get("orcaError") or "").lower())
+            self.assertEqual(self.slice()["slicerBackend"], "orcaslicer-cli")
 
-        # 3. Corrupt slice_info.config inside produced .3mf
-        import zipfile
+    def test_says_why_it_fell_back_to_estimates(self) -> None:
+        def fails(_command, *, cwd, **_kwargs):
+            (cwd / "00000.log").write_text("got error when validate: orca exploded")
+            return SimpleNamespace(returncode=205, stdout="run found error", stderr="")
 
-        def write_corrupt_3mf(cmd, **_kwargs):
-            out_dir = Path(cmd[cmd.index("--outputdir") + 1])
-            with zipfile.ZipFile(out_dir / "plate.gcode.3mf", "w") as zf:
-                zf.writestr("Metadata/slice_info.config", "<corrupt><xml")
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        def silent(_command, **_kwargs):
+            return SimpleNamespace(returncode=205, stdout="only on the console", stderr="")
 
-        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=fake_orca), mock.patch.object(
-            gs.subprocess, "run", side_effect=write_corrupt_3mf
-        ):
-            rep3 = gs.slice_plate_analysis(*ev, studio.pack_plate, run_orca=True)
-        self.assertIn("slice_info.config", rep3.get("orcaError") or "")
+        def corrupt(command, *, cwd, **kwargs):
+            with mock.patch.object(self, "RESULT", "<corrupt><xml"):
+                return self.stand_in(command, cwd=cwd, **kwargs)
+
+        self.assert_estimate(self.slice(fails), "orca exploded")
+        self.assert_estimate(self.slice(silent), "only on the console")
+        self.assert_estimate(self.slice(gs.subprocess.TimeoutExpired("orca", 1)), "timed out")
+        self.assert_estimate(self.slice(FileNotFoundError("no such program")), "could not be started")
+        self.assert_estimate(self.slice(corrupt), "slice_info.config")
+        self.assert_estimate(self.slice(printer="prusa_mk4"), "Prusa printer presets were not found")
+        self.assert_estimate(self.slice(material="petg"), "'Generic PETG @System'")
+        rig = gs._deep_merge(gs.DEFAULT_RIG, {"print": {"bedMm": [200, 200, 200]}})
+        self.assert_estimate(self.slice(rig=rig), "custom printer")
+
+    def test_names_the_parts_that_orca_refuses(self) -> None:
+        def refuses_second_part(command, *, cwd, **kwargs):
+            if "p1" in tm.load(cwd / "plate.3mf").geometry:
+                return SimpleNamespace(returncode=156, stdout="", stderr="found slicing or export error for partplate 1")
+            return self.stand_in(command, cwd=cwd, **kwargs)
+
+        report = self.slice(refuses_second_part, (box(20, 20, 5), box(10, 10, 5, (40, 0, 0)), box(5, 5, 5, (80, 0, 0))))
+        self.assert_estimate(report, "It cannot slice p1. ")
+        self.assertIn("print_rotation", report["orcaError"])
 
 
 class MultiJointAndSweptTests(unittest.TestCase):
@@ -476,6 +571,95 @@ console.log(JSON.stringify(out));
         report_skip = gs.run_geospec(scene, shapes, meshes, rig=rig_skip)
         self.assertEqual(report_skip["sweptInterferences"], [])
         self.assertTrue(report_skip["passed"], report_skip)
+
+    REACH = math.hypot(42, 1.5)  # of the arm below
+
+    def swing(self, *fixed, limits=(-90, 90), moving=None, **joint) -> dict:
+        """Check an arm that turns about the origin, or another moving part, next to fixed parts."""
+        solids = [moving or box(40, 3, 5, (22, 0, 0)), *fixed]
+        mod = SimpleNamespace(
+            title="T",
+            params={},
+            steps=[],
+            joints=[{"id": "j", "parts": ["p0"], "limits": list(limits), **joint}],
+            build=lambda p: [(f"p{i}", f"P{i}", s.val(), "#aabbcc", "print") for i, s in enumerate(solids)],
+        )
+        return gs.run_geospec(*studio.evaluate(mod, {}), rig=gs.DEFAULT_RIG)
+
+    @staticmethod
+    def post(deg: float, radius: float = 38) -> cq.Workplane:
+        at = (radius * math.cos(math.radians(deg)), radius * math.sin(math.radians(deg)), -5)
+        return cq.Workplane("XY").circle(1).extrude(10).translate(at)
+
+    def test_a_thin_post_is_caught_anywhere_in_the_range(self) -> None:
+        for deg in range(-88, 89, 4):
+            with self.subTest(deg=deg):
+                report = self.swing(self.post(deg))
+                self.assertFalse(report["passed"])
+                self.assertEqual(report["summary"]["errorCount"], 0)
+
+    def test_a_ridge_is_caught_anywhere_along_a_slide(self) -> None:
+        for x in range(8, 60, 7):
+            with self.subTest(x=x):
+                ridge = box(0.5, 5, 5, (x, 0, 0))
+                report = self.swing(ridge, moving=box(5, 5, 5), type="slide", axis=[1, 0, 0], limits=(0, 60))
+                self.assertEqual(report["summary"]["sweptViolations"], 1)
+
+    def test_a_graze_counts_from_a_fifth_of_a_millimeter(self) -> None:
+        for deg in (-61.3, 17.7, 44.4):
+            with self.subTest(deg=deg):
+                self.assertFalse(self.swing(self.post(deg, self.REACH + 1 - 0.2))["passed"])
+                self.assertTrue(self.swing(self.post(deg, self.REACH + 1 + 0.02))["passed"])
+
+    def test_the_pose_is_where_the_parts_first_touch_from_rest(self) -> None:
+        report = self.swing(self.post(-50), self.post(50), self.post(20, 45), initial=5)
+        touch = math.degrees(2.5 / 38)  # half the arm and the radius of the post
+        found = {c["partB"]: c["pose"]["j"] for c in report["sweptInterferences"]}
+        self.assertEqual(set(found), {"p1", "p2"})
+        self.assertAlmostEqual(found["p1"], -50 + touch, delta=0.5)
+        self.assertAlmostEqual(found["p2"], 50 - touch, delta=0.5)
+
+    def test_parts_that_touch_all_the_way_do_not_clash(self) -> None:
+        plate = box(60, 60, 5, (0, 0, -2.5)).union(cq.Workplane("XY").circle(5).extrude(10))
+        knob = cq.Workplane("XY").circle(20).circle(5).extrude(10).union(box(30, 6, 10, (20, 0, 5)))
+        with mock.patch.object(gs, "_common_volume_and_center", wraps=gs._common_volume_and_center) as exact:
+            report = self.swing(plate, moving=knob, limits=(-180, 180))
+        self.assertTrue(report["passed"], report["sweptInterferences"])
+        self.assertGreater(report["summary"]["sweptPosesChecked"], 1000)
+        self.assertLess(exact.call_count, 10)  # it is slow, so only for what looks like a clash
+
+    def test_more_than_a_full_turn_repeats_nothing(self) -> None:
+        turns = [self.swing(self.post(120), limits=(0, hi))["summary"] for hi in (360, 3600)]
+        self.assertEqual(turns[0], turns[1])
+        self.assertEqual(turns[0]["sweptViolations"], 1)
+
+    def test_an_overlap_at_rest_is_reported_once(self) -> None:
+        as_modelled = self.swing(self.post(0))
+        self.assertEqual((len(as_modelled["interferences"]), len(as_modelled["sweptInterferences"])), (1, 0))
+        only_at_rest = self.swing(self.post(40), initial=40)
+        self.assertEqual([c["pose"] for c in only_at_rest["sweptInterferences"]], [{"j": 40.0}])
+
+    def test_simulated_motion_catches_what_no_joint_hits_alone(self) -> None:
+        mod = self._two_joint_module()
+        scene, shapes, meshes = studio.evaluate(mod, {})
+        frames = scene["motion"]["qpos"]
+        turn, slide = next(f for f in frames[1:] if f[0] > 15 and f[1] > 4)
+        self.assertLess(turn, 55)
+        tip = gs.compute_fk_deltas(scene["joints"], {"shoulder": turn, "wrist": slide})["tip"] @ [56, 0, 16, 1]
+        parts = [*mod.build({}), ("post", "Post", box(1, 1, 30, (tip[0], tip[1], 15)).val(), "#aa3344", "print")]
+        mod.build = lambda p: parts
+        scene, shapes, meshes = studio.evaluate(mod, {})
+        report = gs.run_geospec(scene, shapes, meshes, rig=gs.DEFAULT_RIG)
+        self.assertEqual([(c["partA"], c["partB"]) for c in report["sweptInterferences"]], [("tip", "post")])
+        self.assertTrue(all(report["sweptInterferences"][0]["pose"].values()), "both joints have moved")
+        scene["motion"] = None
+        self.assertTrue(gs.run_geospec(scene, shapes, meshes, rig=gs.DEFAULT_RIG)["passed"])
+
+    def test_a_kernel_error_is_never_a_pass(self) -> None:
+        with mock.patch.object(gs, "_common_volume_and_center", side_effect=RuntimeError("boom")):
+            report = self.swing(self.post(30))
+        self.assertFalse(report["passed"])
+        self.assertEqual([(e["check"], e["message"]) for e in report["errors"]], [("sweptInterference", "RuntimeError: boom")])
 
 
 class PrintSettingsTests(unittest.TestCase):

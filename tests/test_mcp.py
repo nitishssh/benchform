@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["mcp>=1.6.0","cadquery==2.6.1","trimesh==4.9.0","mujoco==3.3.7","networkx==3.5","lxml==6.0.2"]
+# dependencies = ["mcp>=1.6.0","cadquery==2.6.1","trimesh==4.9.0","mujoco==3.3.7","networkx==3.5","lxml==6.0.2","python-fcl==0.7.0.11"]
 # ///
 """End-to-end stdio MCP client tests for Benchform's MCP server (build_cad, check_geospec, slice_plate, capture_views, get_rig)."""
 
@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -44,6 +45,20 @@ def build(p):
     a = cq.Workplane("XY").box(10, 10, 10)
     b = a.translate((10 + p["gap"], 0, 0))
     return [("a", "A", a.val(), "#aabbcc", "print"), ("b", "B", b.val(), "#aabbcc", "print")]
+"""
+
+
+STUCK_MODEL = """
+import cadquery as cq, faulthandler
+title, steps = "Stuck", ["Print."]
+params = {"trouble": ("Trouble", 0, 0, 2, 1)}
+def build(p):
+    part = cq.Workplane("XY").box(10, 10, 10)
+    while p["trouble"] == 1:
+        part = part.translate((0, 0, 0))  # line 8
+    if p["trouble"] == 2:
+        faulthandler._sigsegv()  # line 10
+    return [("a", "A", part.val(), "#aabbcc", "print")]
 """
 
 
@@ -154,6 +169,21 @@ async def run_tests() -> None:
                 assert tight_data["geospec"]["summary"]["clearanceViolations"] == 1
                 print("TIGHT GAP FAILS OK")
 
+                # 4c. A design that never finishes or crashes the kernel is named, and the next call works
+                stuck_dir = Path(td) / "stück"
+                stuck_dir.mkdir()
+                (stuck_dir / "model.py").write_text(STUCK_MODEL, encoding="utf8")
+                for trouble, where in ((1, "model.py line 8, in build"), (2, "model.py line 10, in build")):
+                    stuck_res = await session.call_tool(
+                        "check_geospec",
+                        {"project": str(stuck_dir), "params": {"trouble": trouble}, "timeout_sec": 3},
+                    )
+                    assert stuck_res.model_dump(by_alias=True)["isError"] is True
+                    assert where in _first_text(stuck_res), _first_text(stuck_res)
+                    fine_res = await session.call_tool("check_geospec", {"project": str(stuck_dir)})
+                    assert json.loads(_first_text(fine_res))["passed"] is True
+                print("STUCK AND CRASHING DESIGNS OK")
+
                 # 5. slice_plate with custom printer profile + 3MF export
                 out_3mf = Path(td) / "esp32-mini.3mf"
                 slice_res = await session.call_tool(
@@ -199,6 +229,21 @@ async def run_tests() -> None:
                 assert len(image_blocks) == 2
                 assert all(Path(v["path"]).is_file() and v["bytes"] > 5_000 for v in cap_meta["views"])
                 print("CAPTURE_VIEWS OK:", [v["view"] for v in cap_meta["views"]])
+
+                # 6b. A variant is pictured and checked with its own dimensions, and the project stays as it was
+                shots = {}
+                for label, extra in (("saved", {}), ("variant", {"params": {"gap": 0.9}})):
+                    shot_res = await session.call_tool(
+                        "capture_views", {"project": str(tight_dir), "views": ["iso"], "width": 640, "height": 420, **extra}
+                    )
+                    shots[label] = json.loads(_first_text(shot_res))
+                assert shots["variant"]["params"] == {"gap": 0.9} and shots["variant"]["savedEdits"] == {}
+                assert shots["saved"]["params"] == {"gap": 0.05}
+                assert shots["variant"]["geospecPassed"] is True and shots["saved"]["geospecPassed"] is False
+                paths = [Path(shots[label]["views"][0]["path"]) for label in ("saved", "variant")]
+                assert paths[0] != paths[1] and paths[0].read_bytes() != paths[1].read_bytes(), paths
+                assert not list(tight_dir.glob("revisions*.json")), "a variant must not be saved"
+                print("CAPTURE_VIEWS VARIANT OK")
 
     print("MCP ALL PASS")
 
@@ -252,7 +297,7 @@ def run_cache_and_lazy_eval_unit_tests() -> None:
 
 
 FAKE_WORKER = """
-import json, os, sys, time
+import json, os, subprocess, sys, time
 time.sleep(float(sys.argv[1]))
 print(json.dumps({"ready": True}), flush=True)
 for line in sys.stdin:
@@ -260,7 +305,11 @@ for line in sys.stdin:
     if call["tool"] == "crash":
         print("out of memory", file=sys.stderr, flush=True)
         os._exit(3)
-    print(json.dumps({"id": call["id"], "result": os.getpid()}), flush=True)
+    if call["tool"] == "check_geospec":  # never answers, and neither does the program it started
+        beat = "import sys, time\\nwhile True: open(sys.argv[1], 'a').write('x'); time.sleep(0.05)"
+        subprocess.Popen([sys.executable, "-c", beat, call["args"]["project"]], start_new_session=True)
+        time.sleep(600)
+    print(json.dumps({"id": call["id"], "result": str(os.getpid())}), flush=True)
 """
 
 
@@ -297,6 +346,71 @@ def run_worker_unit_tests() -> None:
     print("WORKER START, CRASH AND RESTART OK")
 
 
+def run_stop_unit_tests() -> None:
+    """A time limit or a cancel ends the stuck call and everything it started, and no other call."""
+    import mcp_server
+
+    def started(beats: Path) -> None:
+        deadline = time.monotonic() + 20
+        while not (beats.exists() and beats.stat().st_size):
+            assert time.monotonic() < deadline, "the stuck call did not start"
+            time.sleep(0.02)
+
+    def ended(beats: Path) -> None:
+        size = beats.stat().st_size
+        time.sleep(0.4)
+        assert beats.stat().st_size == size, "a program started by the stuck call is still running"
+
+    with tempfile.TemporaryDirectory() as td:
+        worker = mcp_server.Worker([sys.executable, "-c", FAKE_WORKER, "0"])
+        first = worker.call("ok", {})
+
+        beats = Path(td) / "limit"
+        message = _error(lambda: worker.call("check_geospec", {"project": str(beats)}, limit=1))
+        assert "Stopped after 1 seconds" in message and "nothing was checked" in message, message
+        ended(beats)
+        second = worker.call("ok", {})
+        assert second != first, "the next call must reach a new process"
+
+        # Through the server: 1 is stuck, 2 and 3 wait for their turn, then the agent cancels 1 and 2.
+        out = io.BytesIO()
+        server = mcp_server.Server(worker, out)
+
+        def send(method: str, params: dict, **ids) -> None:
+            server.handle(json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **ids}).encode())
+
+        def replies() -> dict:
+            return {r["id"]: r["result"] for r in map(json.loads, out.getvalue().splitlines())}
+
+        beats = Path(td) / "cancel"
+        send("tools/call", {"name": "check_geospec", "arguments": {"project": str(beats)}}, id=1)
+        started(beats)
+        never = Path(td) / "never"
+        send("tools/call", {"name": "check_geospec", "arguments": {"project": str(never)}}, id=2)
+        send("tools/call", {"name": "get_rig", "arguments": {"project": td}}, id="3")
+        send("notifications/cancelled", {"requestId": 2})
+        send("notifications/cancelled", {"requestId": 99})  # already answered, or never asked
+        send("notifications/cancelled", {"requestId": 1, "reason": "the user pressed Esc"})
+        deadline = time.monotonic() + 20
+        while "3" not in replies() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        ended(beats)
+        assert list(replies()) == ["3"] and replies()["3"]["isError"] is False, replies()
+        assert not never.exists(), "a call cancelled while it waited must not run"
+
+        # The agent leaves: a stuck call must not outlive it, and an idle process ends by itself.
+        idle = worker._process
+        worker.close()
+        assert idle.poll() is None
+        beats = Path(td) / "close"
+        send("tools/call", {"name": "check_geospec", "arguments": {"project": str(beats)}}, id=4)
+        started(beats)
+        worker.close()
+        ended(beats)
+        assert idle.poll() is not None
+    print("TIME LIMIT, CANCEL AND CLOSE OK")
+
+
 def run_protocol_unit_tests() -> None:
     """The hand-written protocol layer, and its tool table against the worker's real functions."""
     import mcp_server
@@ -305,7 +419,9 @@ def run_protocol_unit_tests() -> None:
     assert set(mcp_server.TOOLS) == set(mcp_worker.TOOLS)
     for name, fn in mcp_worker.TOOLS.items():
         real = inspect.signature(fn).parameters
-        assert set(real) == set(mcp_server.TOOLS[name][1]), name
+        declared = set(mcp_server.TOOLS[name][1])
+        assert declared - set(real) <= {"timeout_sec"}, name  # the front end applies the time limit
+        assert set(real) <= declared, name
         assert [k for k, v in real.items() if v.default is inspect.Parameter.empty] == ["project"], name
 
     out = io.BytesIO()
@@ -334,6 +450,8 @@ def run_protocol_unit_tests() -> None:
 
 def run_plugin_config_tests() -> None:
     """Start the server the way each agent does. Only Claude Code fills in ${CLAUDE_PLUGIN_ROOT}."""
+    import mcp_server
+
     plugin = SCRIPTS_DIR.parents[2]
     codex_manifest = json.loads((plugin / ".codex-plugin" / "plugin.json").read_text(encoding="utf8"))
     for config, root in [(plugin / ".mcp.json", str(plugin)), (plugin / codex_manifest["mcpServers"], None)]:
@@ -343,6 +461,8 @@ def run_plugin_config_tests() -> None:
         ping = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
         done = subprocess.run([server["command"], *args], cwd=cwd, input=ping, capture_output=True, timeout=60)
         assert done.stdout and json.loads(done.stdout)["result"] == {}, (config, done.stderr.decode())
+    # Codex, the last one, has to wait until the server has stopped a stuck design and says where
+    assert server["tool_timeout_sec"] > mcp_server.START_WAIT_SEC + mcp_server.TIME_LIMIT_SEC
     print("PLUGIN CONFIGS OK")
 
 
@@ -353,7 +473,7 @@ def run_worker_process_tests() -> None:
         (Path(td) / "model.py").write_text('print("noise")\n' + TIGHT_MODEL, encoding="utf8")
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         assert json.loads(proc.stdout.readline()) == {"ready": True}
-        call = {"id": 7, "tool": "check_geospec", "args": {"project": td}}
+        call = {"id": 7, "tool": "check_geospec", "args": {"project": td}, "limit": 60}
         proc.stdin.write((json.dumps(call) + "\n").encode())
         proc.stdin.flush()
         reply = json.loads(proc.stdout.readline())
@@ -368,6 +488,7 @@ def run_worker_process_tests() -> None:
 if __name__ == "__main__":
     os.environ.setdefault("BENCHFORM_OFFLINE", "1")
     run_worker_unit_tests()
+    run_stop_unit_tests()
     run_protocol_unit_tests()
     run_plugin_config_tests()
     run_worker_process_tests()

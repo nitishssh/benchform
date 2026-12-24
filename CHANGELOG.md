@@ -1,5 +1,13 @@
 # Benchform changelog
 
+## 0.8.8
+
+- Stop a stuck design by itself. A design call now ends after 5 minutes, or after the `timeout_sec` you give it, and names the line it was on. Cancelling works too, and the next call runs as usual. Before, one stuck design blocked every call after it. Codex now waits for this limit instead of giving up first.
+- Get print times and filament from OrcaSlicer when it is installed. Benchform now passes it the presets for your printer and material; without them it refused every plate. A thin tower that was estimated at 12 minutes shows 81. The studio says where its numbers come from and which parts OrcaSlicer cannot slice.
+- Check each joint through its whole range. Only a few positions were tested, so a thin post between two of them went unnoticed. The reported pose is where the parts first touch.
+- Picture a variant: `capture_views` takes `params` like the other tools and leaves the project as it is.
+- Say where Benchform looked when the tscircuit packages are missing.
+
 ## 0.8.7
 
 - Set how each part lies on the print bed with `print_rotation` in `model.py`. The studio, slicing, support checks and STL/3MF files all follow it, and the checks suggest a rotation when one needs much less support.
