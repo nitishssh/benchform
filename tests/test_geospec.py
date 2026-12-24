@@ -521,6 +521,37 @@ console.log(JSON.stringify(out));
         self.assertTrue(report_skip["passed"], report_skip)
 
 
+class RigFileTests(unittest.TestCase):
+    # Regression: ISSUE-006 — a BOM, a null section or a text keep-out in rig.json stopped the project opening
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def report(self, rig: bytes) -> dict:
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "rig.json").write_bytes(rig)
+            session = studio.ModelSession(Path(td), demo=True)
+            json.dumps(session.scene_payload(), allow_nan=False)
+            return session.geospec_payload()
+
+    def test_harmless_rig_files_open(self) -> None:
+        for rig in (
+            b'\xef\xbb\xbf{"print": {"material": "petg"}}',  # as saved by Notepad and PowerShell
+            b'{"cad": null, "print": null, "geospec": null, "pcb": null}',
+            b'{"pcb": {"keepOutsMm": null}}',
+        ):
+            with self.subTest(rig):
+                self.assertTrue(self.report(rig)["passed"])
+
+    def test_wrong_types_are_named(self) -> None:
+        for section in ("cad", "print", "geospec", "pcb"):
+            with self.subTest(section), self.assertRaisesRegex(ValueError, f"rig.json: '{section}' must be an object"):
+                self.report(json.dumps({section: "text"}).encode())
+
+    def test_a_malformed_keep_out_fails_the_check(self) -> None:
+        for zones in (["usb"], [None], [[1, 2]], "usb"):
+            with self.subTest(zones):
+                report = self.report(json.dumps({"pcb": {"keepOutsMm": zones}}).encode())
+                self.assertFalse(report["passed"])
+                self.assertEqual({e["check"] for e in report["errors"]}, {"keepOut"})
 class PrintSettingsTests(unittest.TestCase):
     def session(self, td: str, print_rig: dict) -> studio.ModelSession:
         root = Path(td)

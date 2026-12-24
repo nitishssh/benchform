@@ -268,12 +268,22 @@ def load_rig(project_dir: Path, *, placement_override: dict[str, Any] | None = N
         rig["_rigPath"] = str(rig_path)
         return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
     try:
-        raw = json.loads(rig_path.read_text(encoding="utf8"))
+        raw = json.loads(rig_path.read_text(encoding="utf-8-sig"))  # Notepad and PowerShell add a BOM
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid JSON in {rig_path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"{rig_path} must be a JSON object.")
+    for section in ("cad", "print", "geospec", "pcb"):
+        if raw.get(section) is None:
+            raw.pop(section, None)
+        elif not isinstance(raw[section], dict):
+            raise ValueError(f"rig.json: '{section}' must be an object (got {raw[section]!r}).")
     rig = _deep_merge(DEFAULT_RIG, raw)
+    zones = rig["pcb"].get("keepOutsMm") or []
+    # A zone that is not an object keeps its text as the name, so the keep-out check reports it.
+    rig["pcb"]["keepOutsMm"] = [
+        z if isinstance(z, dict) else {"name": str(z)} for z in (zones if isinstance(zones, list) else [zones])
+    ]
     rig["_hasRigFile"] = True
     rig["_rigPath"] = str(rig_path)
     return apply_pcb_facts_overlay(rig, root, placement_override=placement_override)
