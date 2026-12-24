@@ -8,6 +8,14 @@ export function hasPcb() {
   return !!(S.model?.hasPcb || S.model?.pcbFactsPresent)
 }
 
+// A hole is [x, y], as verify_pcb writes it, or { x, y, diameter }, as agents often write it by hand.
+function mountingHoles(pcb) {
+  const list = Array.isArray(pcb?.mountingHolesMm) ? pcb.mountingHolesMm : []
+  return list
+    .map(h => Array.isArray(h) ? { x: h[0], y: h[1] } : { x: h?.x, y: h?.y, d: h?.diameter })
+    .filter(h => Number.isFinite(h.x) && Number.isFinite(h.y))
+}
+
 export function buildMechanicalPcbSvg(pcb) {
   const outline = pcb?.boardOutlineMm || [50, 30]
   const bw = Math.max(1, Number(outline[0]) || 50)
@@ -27,8 +35,8 @@ export function buildMechanicalPcbSvg(pcb) {
     gridLines.push(`<line x1="${-bw / 2}" y1="${-y}" x2="${bw / 2}" y2="${-y}" stroke="#ffffff14" stroke-width="0.2"/>`)
   }
 
-  const holes = (pcb?.mountingHolesMm || []).map(([hx, hy]) =>
-    `<g><circle cx="${hx}" cy="${-hy}" r="1.45" fill="#0c0c0c" stroke="#d8b96a" stroke-width="0.45"/><title>Hole (${hx}, ${hy}) mm</title></g>`
+  const holes = mountingHoles(pcb).map(({ x, y, d }) =>
+    `<g><circle cx="${x}" cy="${-y}" r="${d > 0 ? Number(d) / 2 : 1.45}" fill="#0c0c0c" stroke="#d8b96a" stroke-width="0.45"/><title>Hole (${x}, ${y}) mm</title></g>`
   ).join('')
 
   const comps = (pcb?.components || []).map(c => {
@@ -236,7 +244,7 @@ export function pcbPanel() {
     '<hr>' +
     line('Board outline', pcb.boardOutlineMm ? exact(pcb.boardOutlineMm[0]) + ' × ' + exact(pcb.boardOutlineMm[1]) : 'Not set') +
     line('Thickness', exact(pcb.thicknessMm ?? 1.6)) +
-    line('Mounting holes', String((pcb.mountingHolesMm || []).length)) +
+    line('Mounting holes', String(mountingHoles(pcb).length)) +
     line('Keep-out zones', String((pcb.keepOutsMm || []).length)) +
     (bomRows ? '<hr><details><summary><b>BOM</b> <small>' + (pcb.bom || []).length + ' lines</small></summary>' + bomRows + '</details>' : '')
 

@@ -253,9 +253,26 @@ def main() -> None:
                 page.set_viewport_size({"width": 375, "height": 740})
                 assert page.evaluate("document.querySelector('header').scrollWidth <= innerWidth")
 
+                # The PCB panel draws holes written as [x, y] or {"x", "y", "diameter"}, and skips broken ones
+                page.set_viewport_size({"width": 1280, "height": 820})
+                holes = [[-15, 8], {"x": 15, "y": -8, "diameter": 3.2}, {"x": 15, "y": 8}, {"x": 1}, None, "M3"]
+                rig_file = model_file.with_name("rig.json")
+                rig_file.write_text(
+                    json.dumps({"pcb": {"boardOutlineMm": [40, 24], "mountingHolesMm": holes}}), encoding="utf8"
+                )
+                page.wait_for_selector("#reload.stale", timeout=8000)
+                page.locator("#reload").click()
+                page.locator("#pcb").click()
+                page.wait_for_selector("#pcbExpand")
+                read_holes = "() => [...document.querySelectorAll('.pcb-svg-inner circle')].map(c => ['cx', 'cy', 'r'].map(k => +c.getAttribute(k)))"
+                drawn = page.evaluate(read_holes)
+                assert drawn == [[-15, -8, 1.45], [15, 8, 1.6], [15, -8, 1.45]], drawn
+                side = " ".join(page.locator("#side").inner_text().split())
+                assert "Mounting holes 3" in side, side
+
                 browser.close()
                 assert not errors, f"Browser console/page errors: {errors}"
-                print("UI PASS (demo + checks)")
+                print("UI PASS (demo + checks + PCB holes)")
         finally:
             stop_server(proc)
 

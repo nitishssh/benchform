@@ -53,6 +53,8 @@ The studio saves edited dimensions in `revisions.json` (with `revisions.defaults
 
 When `rig.json` exists, `studio.py` injects `RIG` as a global in `model.py` (with `.benchform/pcb-facts.json` overlaid via `pcb.placement` when present, plus union-merged manual `keepOutsMm`). Specify `pcb.referencePartId` (e.g. `"pcb_board"`) so Studio automatically hides the placeholder CAD PCB block whenever the real 3D `pcb.glb` is toggled on. Custom build plates can be set via `print.bedMm: [x, y, z]`.
 
+Write `pcb.mountingHolesMm` as `[x, y]` pairs in mm from the board centre, for example `[[-22.5, -10.5], [22.5, 10.5]]`. `verify_pcb` writes the same format and its holes replace yours, so a `model.py` that reads pairs works with both. Set the hole diameter in `model.py`. The PCB panel also draws `{"x": 22.5, "y": 10.5, "diameter": 2.7}`, but `RIG` passes holes to `model.py` exactly as written.
+
 `print` (`printer`, `material`, `layerHeightMm`, `infillPct`, or a custom `bedMm`) sets the starting values in **Build it**. The studio shows a warning and uses a default for unsupported values; slicing and exports reject them.
 
 GeoSpec `passed` is `false` when parts overlap, a gap is below `minClearanceMm`, a printable wall is below `minWallMm`, a keep-out is entered, a swept joint pose collides, bounds are exceeded, `.benchform/pcb-facts.json` is corrupt, or any check raises an error (never treat `errors` as a pass). List intentional overlaps or tight fits in `geospec.ignorePairs`. Never start a physical printer from this workflow.
