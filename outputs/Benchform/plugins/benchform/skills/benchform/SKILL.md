@@ -95,7 +95,7 @@ Use the lab when the user wants a design improved, or experiments to run while t
 }
 ```
 
-   Measures: `filamentG`, `printMinutes`, `volumeCm3`, `widthMm`, `depthMm`, `heightMm`, `overhangPct`, `gapMm`, `wallMm`, and `<load>.bendMm` and `<load>.safety` for each load. `target` is optional.
+   Measures: `filamentG`, `printMinutes`, `volumeCm3`, `widthMm`, `depthMm`, `heightMm`, `overhangPct`, `gapMm`, `wallMm`, and `<load>.bendMm` and `<load>.safety` for each load. `target` is optional. Leave out of `change` every size whose purpose no check covers, such as the opening for a plug: a search will shrink it if that saves plastic.
 4. Queue the first study with `start_study`, open the studio and ask the user to approve the goal under **Lab**. **Never approve a goal, write the approval file or choose the winner yourself.** Any change to `goal.json`, `rig.json` or the model needs a new approval.
 5. Give each study a real reason and a prediction with numbers. Then compare the two. Try your own ideas from engineering sense first as `variants`, and use `search` to fine-tune. Sizes you leave out stay as in the best design so far.
 6. For a new shape (`newShapes: true`), copy the model to a file of its own such as `ideas/ribbed_lid.py`, keep all parts and their roles, and pass it as `model`. Use a new file for each version. The checks cannot see a missing feature such as a cable hole, so compare pictures and tell the user what is different.
