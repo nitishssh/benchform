@@ -198,6 +198,25 @@ async def run_tests() -> None:
                 assert len(cap_meta["views"]) == 2
                 assert len(image_blocks) == 2
                 assert all(Path(v["path"]).is_file() and v["bytes"] > 5_000 for v in cap_meta["views"])
+
+                # Regression: ISSUE-012 — a view shot after "exploded" caught the parts still moving back together
+                # Found by /qa on 2026-12-24
+                # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+                order_res = await session.call_tool(
+                    "capture_views",
+                    {
+                        "project": str(ESP32_PROJECT),
+                        "views": ["exploded", "iso", "section", "iso"],
+                        "width": 960,
+                        "height": 640,
+                        "output_dir": str(views_dir),
+                    },
+                )
+                exploded, after_exploded, _section, after_section = [
+                    b.data for b in order_res.content if getattr(b, "type", None) == "image"
+                ]
+                assert after_exploded == after_section, "a view must not depend on the views before it"
+                assert exploded != after_exploded
                 print("CAPTURE_VIEWS OK:", [v["view"] for v in cap_meta["views"]])
 
     print("MCP ALL PASS")

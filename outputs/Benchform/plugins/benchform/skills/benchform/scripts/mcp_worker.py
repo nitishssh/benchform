@@ -320,7 +320,8 @@ def capture_views(
     try:
         with sync_playwright() as pw:
             browser = _launch_chromium(pw)
-            page = browser.new_page(viewport={"width": int(width), "height": int(height)})
+            # Without motion no view can catch the camera or the exploded parts on their way to the next one.
+            page = browser.new_page(viewport={"width": int(width), "height": int(height)}, reduced_motion="reduce")
             page.set_default_timeout(15000)
             page.goto(url)
             page.wait_for_selector("#parts")
