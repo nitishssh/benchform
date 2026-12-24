@@ -363,6 +363,28 @@ class BenchformBackendTests(unittest.TestCase):
             self._gap_project(root, 0.5)
             self.assertEqual(studio.ModelSession(root).versions[-1]["gap"], 0.5)
 
+    # Regression: ISSUE-001 — saving a dimension hid a newer model.py and erased another studio's save
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_save_refuses_when_the_design_changed_on_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = self._gap_project(Path(td), 1)
+            live = studio.ModelSession(root)
+            self._gap_project(root, 0.05)
+            with self.assertRaisesRegex(ValueError, "Reload"):
+                live.save_params({"gap": 1, "size": 12}, 1)
+            self.assertTrue(live.model_changed(), "a refused save must keep the reload flag")
+            self.assertFalse((root / "revisions.json").exists())
+
+            live.reload_model()
+            studio.ModelSession(root).save_params({"gap": 2, "size": 10}, 1)
+            with self.assertRaisesRegex(ValueError, "Reload"):
+                live.save_params({"gap": 3, "size": 10}, 1)
+            saved = json.loads((root / "revisions.json").read_text(encoding="utf8"))
+            self.assertEqual([v["gap"] for v in saved], [0.05, 2])
+
+            live.reload_model()
+            self.assertEqual(len(live.save_params({"gap": 3, "size": 10}, 2)["versions"]), 3)
     def test_reload_without_saved_versions_uses_new_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             session = studio.ModelSession(self._gap_project(Path(td), 1))

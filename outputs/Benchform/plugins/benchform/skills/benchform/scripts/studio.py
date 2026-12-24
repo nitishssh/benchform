@@ -996,6 +996,9 @@ class ModelSession:
         with self._lock:
             if expected_revision != len(self.versions):
                 raise ValueError("Reload to get the latest revision.")
+            if self.model_changed():
+                # Saving would keep serving the old model.py and overwrite versions another studio saved.
+                raise ValueError("The design changed on disk. Reload before saving.")
             candidate = evaluate(self.module, params)
             if params != self.versions[-1]:
                 next_versions = self.versions + [params]
