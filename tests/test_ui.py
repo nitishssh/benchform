@@ -342,9 +342,11 @@ def main() -> None:
                 page.wait_for_timeout(150)
 
                 # Toggle 3D PCB board mesh
-                if page.locator("#pcb3d").count():
-                    page.locator("#pcb3d").click()
-                    page.wait_for_timeout(350)
+                page.locator("#pcb").click()  # Escape closed the panel along with the enlarged board
+                page.locator("#showPcb3d").click()
+                page.wait_for_timeout(350)
+                assert page.locator("#showPcb3d").is_checked()
+                assert "fallback" not in page.locator("#side").inner_text(), "the board's own 3D model must load"
 
                 # Open Checks panel -> verify persistent overlay toggle exists
                 page.locator("#checks").click()
