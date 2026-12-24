@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cadquery as cq
@@ -96,6 +97,20 @@ class BenchformBackendTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.evaluate(self.session.module, {k: v for k, v in base.items() if k != "wall"})
 
+    # Regression: ISSUE-007 — a mistyped dimension was answered with advice to replace the revision file
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_unknown_and_missing_dimensions_are_named(self) -> None:
+        base = dict(self.session.versions[-1])
+        for params, message in (
+            ({**base, "diamter": 11}, "Unknown dimension 'diamter'. model.py has: diameter, "),
+            ({k: v for k, v in base.items() if k != "wall"}, "Missing dimension 'wall'."),
+            ([11], "Dimensions must be an object"),
+        ):
+            with self.subTest(message), self.assertRaises(ValueError) as caught:
+                studio.evaluate(self.session.module, params)
+            self.assertIn(message, str(caught.exception))
+            self.assertNotIn("revision", str(caught.exception))
     def test_export_bundle_geometry_and_caching(self) -> None:
         with mock.patch.object(studio, "package", wraps=studio.package) as spy:
             bundle1 = self.session.get_bundle()

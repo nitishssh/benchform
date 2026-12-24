@@ -452,8 +452,12 @@ def _print_rotations(raw: Any, roles: dict[str, str]) -> dict[str, list[float]]:
 
 def check_params(m: SimpleNamespace, p: dict[str, Any]) -> None:
     """Raise ValueError unless p has exactly the model's parameters, each a number within its range."""
-    if not isinstance(p, dict) or p.keys() != m.params.keys():
-        raise ValueError("Parameter list changed. Start a new revision file.")
+    if not isinstance(p, dict):
+        raise ValueError("Dimensions must be an object of names and values.")
+    if unknown := [k for k in p if k not in m.params]:
+        raise ValueError(f"Unknown dimension {unknown[0]!r}. model.py has: {', '.join(m.params) or 'none'}.")
+    if missing := [k for k in m.params if k not in p]:
+        raise ValueError(f"Missing dimension {missing[0]!r}.")
     for key, (label, _default, lo, hi, _step) in m.params.items():
         val = p[key]
         if type(val) not in (float, int) or not math.isfinite(val) or not lo <= val <= hi:
