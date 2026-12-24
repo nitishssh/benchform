@@ -328,6 +328,24 @@ class SliceTests(unittest.TestCase):
         self.assertIn("slice_info.config", rep3.get("orcaError") or "")
 
 
+    # Regression: ISSUE-008 — with OrcaSlicer's weight, the filament length still came from the estimate
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_orca_weight_and_filament_length_agree(self) -> None:
+        def slice_ok(cmd, **_kwargs):
+            out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+            info = '<config><metadata key="prediction" value="3600"/><metadata key="weight" value="50"/></config>'
+            with zipfile.ZipFile(out_dir / "plate.gcode.3mf", "w") as zf:
+                zf.writestr("Metadata/slice_info.config", info)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(gs, "find_orcaslicer_cli", return_value=Path("fake-orca-cli")), mock.patch.object(
+            gs.subprocess, "run", side_effect=slice_ok
+        ):
+            report = gs.slice_plate_analysis(*evaluate(box(20, 20, 10)), studio.pack_plate, run_orca=True)
+        self.assertEqual((report["slicerBackend"], report["estimatedFilamentG"]), ("orcaslicer-cli", 50))
+        # 50 g of 1.24 g/cm3 PLA as 1.75 mm filament
+        self.assertAlmostEqual(report["estimatedFilamentM"], 16.76, places=2)
 class MultiJointAndSweptTests(unittest.TestCase):
     def _two_joint_module(self, *, colliding: bool = False):
         def build(p):

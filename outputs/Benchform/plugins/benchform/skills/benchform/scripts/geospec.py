@@ -1215,7 +1215,6 @@ def slice_plate_analysis(
     layers = max(1, math.ceil(max_z / layer_h))
     fill_frac = min(1.0, 0.34 + 0.66 * (infill / 100.0))
     mass_g = round(total_vol_cm3 * mat["density"] * fill_frac, 2)
-    filament_m = round(mass_g / (mat["density"] * math.pi * 0.875 * 0.875), 2)
     est_minutes = max(4, round(total_vol_cm3 * (0.2 / layer_h) * (0.55 + 0.45 * infill / 100.0) * 1.65 / mat["speed"] + 4))
 
     part_reports: list[dict[str, Any]] = []
@@ -1312,6 +1311,7 @@ def slice_plate_analysis(
                                     if orca_info.get("estimatedSeconds"):
                                         est_minutes = max(1, round(float(orca_info["estimatedSeconds"]) / 60.0))
 
+    filament_m = round(mass_g / (mat["density"] * math.pi * 0.875 * 0.875), 2)
     return {
         "passed": fits,
         "fitError": fit_error,
