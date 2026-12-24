@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import gzip
 import io
 import json
@@ -1127,7 +1128,8 @@ class ModelSession:
 
 class StudioHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows this flag lets two studios bind the same port, and requests reach only one of them.
+    allow_reuse_address = sys.platform != "win32"
 
 
 def _resolve_safe_pcb_asset(project_root: Path, raw_name: str) -> tuple[Path | None, str | None, int]:
@@ -1365,7 +1367,13 @@ def main() -> None:
     host_ref = [""]
     handler_cls = make_handler(session, prefix, host_ref)
 
-    with StudioHTTPServer(("127.0.0.1", args.port), handler_cls) as server:
+    try:
+        server = StudioHTTPServer(("127.0.0.1", args.port), handler_cls)
+    except OSError as exc:
+        problem = "is already in use" if exc.errno == errno.EADDRINUSE else f"cannot be opened ({exc.strerror})"
+        raise SystemExit(f"Port {args.port} {problem}. Choose another --port, or omit it to use a free one.")
+
+    with server:
         host_ref[0] = f"127.0.0.1:{server.server_port}"
         url = f"http://{host_ref[0]}{prefix}"
         print(url, flush=True)

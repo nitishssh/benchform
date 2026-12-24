@@ -439,6 +439,24 @@ class BenchformBackendTests(unittest.TestCase):
             self._gap_project(Path(td), 0.05)
             self.assertEqual(session.reload_model()["p"]["gap"], 0.05)
 
+    # Regression: ISSUE-005 — on Windows two studios could start on the same --port and the second URL gave 404
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_a_port_in_use_is_reported(self) -> None:
+        handler = studio.make_handler(self.session, "/a/", [""])
+        with studio.StudioHTTPServer(("127.0.0.1", 0), handler) as first:
+            with self.assertRaises(OSError):
+                studio.StudioHTTPServer(("127.0.0.1", first.server_port), handler).server_close()
+            res = subprocess.run(
+                [sys.executable, str(STUDIO_PATH), str(self.project_dir), "--no-browser", "--port", str(first.server_port)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, "", "no URL may be printed")
+        self.assertIn(f"Port {first.server_port} is already in use", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
     def test_cli_export_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "cli_demo"
