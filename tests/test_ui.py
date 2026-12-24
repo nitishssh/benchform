@@ -29,6 +29,8 @@ STUDIO_PATH = (
     / "studio.py"
 )
 
+NO_ORCA = {**os.environ, "BENCHFORM_ORCASLICER": "0"}  # the results must not depend on an installed OrcaSlicer
+
 BAD_MODEL = """
 import cadquery as cq
 title, steps = "Bad", ["Print."]
@@ -62,6 +64,7 @@ def main() -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=NO_ORCA,
         )
         try:
             assert proc.stdout is not None
@@ -191,6 +194,26 @@ def main() -> None:
                 page.wait_for_timeout(350)
                 page.locator("#printPlay").click()
 
+                # With OrcaSlicer, the estimate shows at once and the sliced numbers replace it
+                assert page.locator("#printSource").inner_text() == "Rough estimate, not sliced"
+                asked = []
+
+                def with_orca(route) -> None:
+                    url = route.request.url
+                    asked.append("orca=1" in url)
+                    data = {**route.fetch(url=url.replace("&orca=1", "")).json(), "orcaAvailable": True}
+                    if asked[-1]:
+                        data.update(estimatedPrintMinutes=81, orcaPresets={"process": "0.20mm Standard @BBL A1M"})
+                    route.fulfill(json=data)
+
+                page.route("**/slice?*", with_orca)
+                page.locator("#layerSel").select_option("0.2")
+                page.wait_for_selector("#printSource:has-text('Sliced by OrcaSlicer · 0.20mm Standard @BBL A1M')")
+                assert "1h 21m" in page.locator("#printMeta").inner_text()
+                assert asked == [False, True], asked
+                page.wait_for_selector("body:not([data-slicing])")
+                page.unroute("**/slice?*")
+
                 # Switch to interactive Parts Assembly mode and step through
                 page.locator("#bview-assembly").click()
                 page.wait_for_selector("#asmMeta")
@@ -300,6 +323,7 @@ def main() -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=NO_ORCA,
         )
         try:
             assert proc2.stdout is not None

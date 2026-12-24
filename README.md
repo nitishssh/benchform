@@ -6,7 +6,7 @@ Local-first parametric 3D CAD studio, ECAD/PCB verification bridge, multi-joint 
 
 - **[uv](https://docs.astral.sh/uv/getting-started/installation/)** (installs Python 3.12 + CadQuery/OCCT/MuJoCo automatically on first run; zero manual virtualenv setup).
 - **Optional — Node.js >= 20** only if you want `verify_pcb` (`tscircuit` TSX -> Gerbers/SVG/GLB) or frontend development (`npm run build`).
-- **Optional — OrcaSlicer CLI** on `PATH` (or `BENCHFORM_ORCASLICER=<path>`) for real G-code slicing; falls back to Benchform's deterministic analytical slicer when absent.
+- **Optional — OrcaSlicer** for real print times and filament use (tested with 2.4.2). Benchform looks for it on `PATH` and in the usual place on Windows and macOS, or at `BENCHFORM_ORCASLICER=<path>`. Without it the numbers are a rough estimate.
 
 ## Quickstart
 
@@ -52,9 +52,9 @@ See [outputs/Benchform/Getting-started.md](outputs/Benchform/Getting-started.md)
 | `npm run watch` | Watch `assets/src/` and rebuild `assets/studio.js` automatically |
 | `npm run pack` | Build `outputs/Benchform-plugin.zip` (`uv`-only, enforces `< 1 MB`, zero `node_modules`) |
 | `npm run test` | Run backend, STEP/3MF/STL export, `/slice`, `/pcb/*` security, packaging, and live-reload tests |
-| `npm run test:geospec` | Run exact B-Rep GeoSpec, multi-joint 3-way FK parity, swept-pose, and OrcaSlicer error tests |
+| `npm run test:geospec` | Run exact B-Rep GeoSpec, multi-joint 3-way FK parity, joint motion, and OrcaSlicer tests |
 | `npm run test:pcb` | Run offline `tscircuit` sidecar, `pcb-facts.json` staleness, failure-path, and timeout tests |
-| `npm run test:mcp` | Run bounded LRU/lazy-eval unit tests + live stdio MCP tool tests (all 6 tools) |
+| `npm run test:mcp` | Run bounded LRU/lazy-eval unit tests + live stdio MCP tool tests (all 6 tools, time limits, and cancel) |
 | `npm run test:ui` | Run headless Playwright E2E tests (demo, live reload, Checks, and ESP32 PCB inspector) |
 | `npm run check` | Run `build` -> `pack` -> `test` -> `test:geospec` -> `test:pcb` -> `test:mcp` |
 

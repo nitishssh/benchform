@@ -13,10 +13,12 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import cadquery as cq
+import fcl
 import numpy as np
 import trimesh as tm
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
@@ -30,6 +32,8 @@ CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
 MAX_SWEPT_POSES = 25
+SWEEP_STEP_MM = 0.2  # no point of a moving part travels further between two checks
+SWEEP_SKIN_MM = 0.05  # taken off each part there, so parts that only touch do not count as overlapping
 MIN_SUGGEST_OVERHANG_PCT = 5.0
 # As modelled, upside down, then each of the four sides down
 SIDES_DOWN = ([0, 0, 0], [180, 0, 0], [90, 0, 0], [-90, 0, 0], [0, 90, 0], [0, -90, 0])
@@ -537,12 +541,12 @@ def _part_ancestor_chain(joints: list[dict[str, Any]]) -> dict[str, tuple[str, .
 
 
 def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[dict[str, float]]:
-    """Generate up to MAX_SWEPT_POSES deterministic poses: per-joint sweeps, extreme corners, and motion key poses."""
+    """Generate up to MAX_SWEPT_POSES deterministic poses: extreme corners of all joints, then samples of each joint."""
     joints = scene.get("joints") or []
     if not joints or samples_per_joint <= 0:
         return []
     rest = {j["id"]: float(j.get("initial", 0.0)) for j in joints}
-    seen: set[tuple[tuple[str, float], ...]] = {tuple((k, round(v, 4)) for k, v in sorted(rest.items()))}
+    seen: set[tuple[tuple[str, float], ...]] = {tuple((k, 0.0) for k in sorted(rest))}  # as modelled: checked already
     poses: list[dict[str, float]] = []
 
     def add_pose(p: dict[str, float]) -> None:
@@ -553,6 +557,8 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
             return
         seen.add(sig)
         poses.append({k: round(float(v), 4) for k, v in p.items()})
+
+    add_pose(rest)
 
     # 1. Extreme corner combinations for multi-joint mechanisms (catches 2-joint corner clashes)
     if len(joints) >= 2:
@@ -573,15 +579,62 @@ def _sample_swept_poses(scene: dict[str, Any], samples_per_joint: int) -> list[d
             p[j["id"]] = val
             add_pose(p)
 
-    # 3. Key trajectory poses from MuJoCo motion if present
-    qpos_frames = (scene.get("motion") or {}).get("qpos") or []
-    if qpos_frames and len(poses) < MAX_SWEPT_POSES:
-        step = max(1, len(qpos_frames) // 5)
-        for frame in qpos_frames[::step]:
-            if len(frame) == len(joints):
-                add_pose({j["id"]: float(v) for j, v in zip(joints, frame)})
+    return poses
 
-    return poses[:MAX_SWEPT_POSES]
+
+def _shrunk_points(mesh: tm.Trimesh, by_mm: float) -> np.ndarray:
+    """Return the vertices of a mesh after moving each face inward."""
+    normals = mesh.face_normals
+    lhs = np.zeros((len(mesh.vertices), 3, 3))
+    rhs = np.zeros((len(mesh.vertices), 3))
+    for corner in mesh.faces.T:
+        np.add.at(lhs, corner, normals[:, :, None] * normals[:, None, :])
+        np.add.at(rhs, corner, normals)
+    # Least squares: a vertex can belong to more than three faces, or to a single flat one
+    return mesh.vertices - by_mm * np.einsum("vij,vj->vi", np.linalg.pinv(lhs, rcond=1e-3, hermitian=True), rhs)
+
+
+def _collision_body(points: np.ndarray, faces: np.ndarray) -> fcl.CollisionObject:
+    model = fcl.BVHModel()
+    model.beginModel(len(faces), len(points))
+    model.addSubModel(points, faces)
+    model.endModel()
+    return fcl.CollisionObject(model)
+
+
+def _joint_sweeps(
+    joints: list[dict[str, Any]], points: dict[str, np.ndarray], pairs: list[tuple[str, str]]
+) -> Iterator[tuple[list[dict[str, float]], dict[tuple[str, str], int]]]:
+    """Yield the poses of each joint moving alone from rest to one end, and which of them each pair needs.
+
+    A pair is checked at every n-th pose and at the last one. Between two checks no point moves more than
+    SWEEP_STEP_MM, so two parts cannot pass through each other unseen.
+    """
+    rest = {j["id"]: float(j.get("initial", 0.0)) for j in joints}
+    chains = _part_ancestor_chain(joints)
+    at_rest = compute_fk_deltas(joints, rest)
+    placed = {p: tm.transform_points(v, at_rest[p]) if p in at_rest else v for p, v in points.items()}
+    for joint in joints:
+        jid, part = joint["id"], joint["parts"][0]
+        unit = compute_fk_deltas(joints, {**rest, jid: rest[jid] + 1.0})[part] @ np.linalg.inv(at_rest[part])
+        travel = {p: float(np.linalg.norm(tm.transform_points(v, unit) - v, axis=1).max()) for p, v in placed.items()}
+        # Two parts can only meet where both reach, so the one closer to the axis decides
+        per_unit = {
+            (a, b): min(travel[a], travel[b])
+            for a, b in pairs
+            if (jid in chains.get(a, ())) != (jid in chains.get(b, ()))
+        }
+        if not per_unit:
+            continue
+        fastest = max(per_unit.values())
+        every = {pair: max(1, int(fastest / mm)) for pair, mm in per_unit.items()}
+        lo, hi = joint["limits"]
+        if joint["type"] == "hinge":  # a second turn repeats the first
+            hi = min(hi, rest[jid] + 360.0)
+            lo = max(lo, hi - 360.0)
+        for end in (lo, hi):
+            steps = math.ceil(abs(end - rest[jid]) * fastest / SWEEP_STEP_MM)
+            yield [{**rest, jid: round(float(v), 4)} for v in np.linspace(rest[jid], end, steps + 1)], every
 
 
 def check_swept_joints(
@@ -592,15 +645,19 @@ def check_swept_joints(
     ignore_pairs: set[tuple[str, str]],
     samples_per_joint: int = 7,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    """Run exact OCCT B-Rep interference checks across sampled articulated joint poses."""
+    """Find parts that run into each other when the joints move. Return the clashes, the errors and the pose count.
+
+    Each joint moves alone through its whole range, without gaps. Poses of several joints together are samples: the
+    frames of the simulated motion and the ends of all ranges. The exact kernel confirms every clash.
+    """
     joints = scene.get("joints") or []
-    poses = _sample_swept_poses(scene, samples_per_joint)
-    if not joints or not poses:
+    samples = _sample_swept_poses(scene, samples_per_joint)
+    if not joints or not samples:
         return [], [], 0
 
     parts = scene["parts"]
     chains = _part_ancestor_chain(joints)
-    candidate_pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str]] = []
     for i in range(len(parts)):
         for j in range(i + 1, len(parts)):
             id_a, id_b = parts[i]["id"], parts[j]["id"]
@@ -609,61 +666,71 @@ def check_swept_joints(
             # Skip pairs rigidly locked on the exact same kinematic link (including both static)
             if chains.get(id_a, ()) == chains.get(id_b, ()):
                 continue
-            candidate_pairs.append((id_a, id_b))
+            pairs.append((id_a, id_b))
 
-    if not candidate_pairs:
-        return [], [], len(poses)
+    if not pairs:
+        return [], [], len(samples)
 
-    clashes: list[dict[str, Any]] = []
+    clashes: dict[tuple[Any, ...], dict[str, Any]] = {}
     errors: list[dict[str, Any]] = []
-    worst_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+    reported: set[tuple[str, str]] = set()
 
-    for pose in poses:
+    def report(a: str, b: str, pose: dict[str, float], deltas: dict[str, np.ndarray]) -> bool:
+        """Measure what two parts share in a pose. Note a clash or an error, and return whether there was one."""
+        try:
+            vol, center = _common_volume_and_center(
+                *(shapes[p].moved(cq.Location(_mat4_to_gp_trsf(deltas[p]))) if p in deltas else shapes[p] for p in (a, b))
+            )
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            errors.append({"check": "sweptInterference", "subjects": [a, b], "pose": pose, "message": message})
+        else:
+            if vol <= 0.05:
+                return False
+            clashes[(a, b, *pose.values())] = {
+                "partA": a,
+                "partB": b,
+                "overlapVolumeMm3": round(vol, 3),
+                "pose": dict(pose),
+                "pointMm": center,
+                "severity": "fail",
+            }
+        reported.add((a, b))
+        return True
+
+    points = {p["id"]: _shrunk_points(meshes[p["id"]], SWEEP_SKIN_MM) for p in parts}
+    bodies = {pid: _collision_body(v, meshes[pid].faces) for pid, v in points.items()}
+    checked = len(samples)
+
+    def follow(poses: list[dict[str, float]], every: dict[tuple[str, str], int]) -> None:
+        """Check pairs of parts along a list of poses, each up to its first clash."""
+        nonlocal checked
+        checked += len(poses)
+        deltas = [compute_fk_deltas(joints, pose) for pose in poses]
+        places = [{pid: fcl.Transform(m[:3, :3], m[:3, 3]) for pid, m in d.items()} for d in deltas]
+        for (a, b), n in every.items():
+            for k in [*range(0, len(poses) - 1, n), len(poses) - 1]:
+                for pid in (a, b):
+                    if pid in places[k]:
+                        bodies[pid].setTransform(places[k][pid])
+                if fcl.collide(bodies[a], bodies[b]) and report(a, b, poses[k], deltas[k]):
+                    break
+
+    for poses, every in _joint_sweeps(joints, points, pairs):
+        follow(poses, every)
+    frames = (scene.get("motion") or {}).get("qpos") or []
+    if len(joints) > 1 and frames:
+        ids = [j["id"] for j in joints]
+        follow([dict(zip(ids, frame)) for frame in frames], {pair: 1 for pair in pairs if pair not in reported})
+
+    for pose in samples:
         deltas = compute_fk_deltas(joints, pose)
-        moved_shapes: dict[str, Any] = {}
-        moved_aabbs: dict[str, np.ndarray] = {}
+        boxes = {p["id"]: _transformed_aabb(meshes[p["id"]].bounds, deltas.get(p["id"])) for p in parts}
+        for a, b in pairs:
+            if (a, b) not in reported and _aabb_gap(boxes[a], boxes[b]) <= 0.05:
+                report(a, b, pose, deltas)
 
-        def get_aabb(pid: str) -> np.ndarray:
-            if pid not in moved_aabbs:
-                moved_aabbs[pid] = _transformed_aabb(meshes[pid].bounds, deltas.get(pid))
-            return moved_aabbs[pid]
-
-        def get_shape(pid: str) -> Any:
-            if pid not in moved_shapes:
-                m = deltas.get(pid)
-                moved_shapes[pid] = shapes[pid].moved(cq.Location(_mat4_to_gp_trsf(m))) if m is not None else shapes[pid]
-            return moved_shapes[pid]
-
-        for id_a, id_b in candidate_pairs:
-            if _aabb_gap(get_aabb(id_a), get_aabb(id_b)) > 0.05:
-                continue
-            try:
-                vol, center = _common_volume_and_center(get_shape(id_a), get_shape(id_b))
-            except Exception as exc:
-                errors.append(
-                    {
-                        "check": "sweptInterference",
-                        "subjects": [id_a, id_b],
-                        "pose": pose,
-                        "message": f"{type(exc).__name__}: {exc}",
-                    }
-                )
-                continue
-            if vol > 0.05:
-                pair_key = tuple(sorted((id_a, id_b)))
-                prev = worst_by_pair.get(pair_key)
-                if prev is None or vol > prev["overlapVolumeMm3"]:
-                    worst_by_pair[pair_key] = {
-                        "partA": id_a,
-                        "partB": id_b,
-                        "overlapVolumeMm3": round(vol, 3),
-                        "pose": dict(pose),
-                        "pointMm": center,
-                        "severity": "fail",
-                    }
-
-    clashes = list(worst_by_pair.values())
-    return clashes, errors, len(poses)
+    return list(clashes.values()), errors, checked
 
 
 def _thin_wall_candidates(mesh: tm.Trimesh, reach: float) -> list[tuple[float, Any, Any]]:
@@ -941,11 +1008,12 @@ def run_geospec(
     swept_interferences: list[dict[str, Any]] = []
     swept_poses_checked = 0
     if swept_enabled and swept_samples > 0 and scene.get("joints"):
+        overlapping = {tuple(sorted((i["partA"], i["partB"]))) for i in interferences}
         swept_interferences, swept_errs, swept_poses_checked = check_swept_joints(
             scene,
             shapes,
             meshes,
-            ignore_pairs=ignore_pairs,
+            ignore_pairs=ignore_pairs | overlapping,  # reported above
             samples_per_joint=swept_samples,
         )
         errors.extend(swept_errs)
@@ -1098,29 +1166,156 @@ def find_orcaslicer_cli() -> Path | None:
     return None
 
 
-def _parse_orca_slice_info(gcode_3mf: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Extract estimated print time & filament weight from an OrcaSlicer .gcode.3mf archive."""
-    if not gcode_3mf.is_file():
-        return None, f"Expected OrcaSlicer output file not found: {gcode_3mf.name}"
+# The machine preset that OrcaSlicer ships for each printer, in its vendor folder. It names its own process preset.
+ORCA_PRINTERS: dict[str, tuple[str, str]] = {
+    "bambu_a1": ("BBL", "Bambu Lab A1 0.4 nozzle"),
+    "bambu_p1s": ("BBL", "Bambu Lab P1S 0.4 nozzle"),
+    "bambu_a1_mini": ("BBL", "Bambu Lab A1 mini 0.4 nozzle"),
+    "prusa_mk4": ("Prusa", "Prusa MK4S 0.4 nozzle"),
+    "voron_350": ("Voron", "Voron 2.4 350 0.4 nozzle"),
+}
+# Filament presets to look for, best first. Names go on with the printer, as in "Bambu ABS @BBL A1".
+ORCA_FILAMENTS: dict[str, tuple[str, ...]] = {
+    "pla": ("Bambu PLA Basic", "Prusa Generic PLA", "Generic PLA"),
+    "petg": ("Bambu PETG Basic", "Prusa Generic PETG", "Generic PETG"),
+    "abs": ("Bambu ABS", "Prusa Generic ABS", "Generic ABS"),
+    "tpu": ("Bambu TPU 95A", "Generic TPU"),
+}
+ORCA_TIMEOUT_SEC = 120
+
+
+class OrcaError(Exception):
+    """OrcaSlicer did not slice the plate. The message says why."""
+
+
+def _find_orca_profiles(orca: Path, vendor: str) -> Path:
+    """Find OrcaSlicer's own presets: beside the program, or in its settings folder once it was opened."""
+    program, home = orca.resolve().parent, Path.home()
+    folders = [
+        program / "resources" / "profiles",  # Windows
+        program.parent / "Resources" / "profiles",  # macOS
+        program.parent / "resources" / "profiles",  # Linux archive
+        program.parent / "share" / "OrcaSlicer" / "profiles",  # Linux package
+        Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "OrcaSlicer" / "system",
+        home / "Library" / "Application Support" / "OrcaSlicer" / "system",
+        Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "OrcaSlicer" / "system",
+    ]
+    for folder in folders:
+        if (folder / vendor).is_dir():
+            return folder
+    raise OrcaError(f"Its {vendor} printer presets were not found. Open OrcaSlicer once and add the printer there.")
+
+
+def _load_orca_presets(orca: Path, printer_id: str, material: str) -> dict[str, dict[str, Any]]:
+    """Read the machine, process and filament presets for a print. Each file only lists what differs from its parent,
+    and OrcaSlicer's command line does not follow that link, so it is resolved here."""
+    if printer_id not in ORCA_PRINTERS:
+        raise OrcaError("It has no preset for a custom printer.")
+    vendor, machine_name = ORCA_PRINTERS[printer_id]
+    profiles = _find_orca_profiles(orca, vendor)
+    files: dict[tuple[str, str], Path] = {}
+    for folder in (profiles / vendor, profiles / "OrcaFilamentLibrary"):
+        for kind in ("machine", "process", "filament"):
+            for path in (folder / kind).rglob("*.json"):
+                files.setdefault((kind, path.stem), path)
+
+    def load(kind: str, name: str) -> dict[str, Any]:
+        if (kind, name) not in files:
+            raise OrcaError(f"It has no {kind} preset named {name!r}.")
+        preset = json.loads(files[kind, name].read_bytes())
+        parent = preset.pop("inherits", None)
+        return {**(load(kind, parent) if parent else {}), **preset}
+
+    machine = load("machine", machine_name)
+    process = load("process", str(machine.get("default_print_profile")))
+    process["compatible_printers"] = [machine_name]  # some vendors give a formula, which the command line ignores
+    for wanted in ORCA_FILAMENTS[material]:
+        for kind, name in files:
+            if kind == "filament" and name.split(" @")[0] == wanted:
+                filament = load(kind, name)
+                if machine_name in filament.get("compatible_printers", []):
+                    return {"machine": machine, "process": process, "filament": filament}
+    filament = load("filament", f"Generic {material.upper()} @System")
+    return {"machine": machine, "process": process, "filament": filament}
+
+
+def _read_orca_result(gcode_3mf: Path) -> dict[str, Any]:
+    """Read the print time and filament use from a sliced plate."""
     try:
         with zipfile.ZipFile(gcode_3mf) as zf:
-            info_name = next((n for n in zf.namelist() if n.endswith("slice_info.config")), None)
-            if not info_name:
-                return None, f"{gcode_3mf.name} did not contain slice_info.config"
-            root = ET.fromstring(zf.read(info_name))
-            meta: dict[str, str] = {}
-            for elem in root.iter("metadata"):
-                key = elem.attrib.get("key")
-                val = elem.attrib.get("value")
-                if key and val is not None:
-                    meta[key] = val
-            return {
-                "estimatedSeconds": float(meta["prediction"]) if "prediction" in meta else None,
-                "estimatedFilamentG": float(meta["weight"]) if "weight" in meta else None,
-                "rawMetadata": meta,
-            }, None
-    except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError) as exc:
-        return None, f"Failed to parse OrcaSlicer slice_info.config ({type(exc).__name__}: {exc})"
+            info = ET.fromstring(zf.read("Metadata/slice_info.config"))
+        values = {m.get("key"): m.get("value") for m in info.iter("metadata")}
+        result = {
+            "grams": round(float(values["weight"]), 2),
+            "meters": round(sum(float(f.get("used_m")) for f in info.iter("filament")), 2),
+            "minutes": max(1, round(float(values["prediction"]) / 60.0)),
+        }
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile, ET.ParseError) as exc:
+        raise OrcaError(f"Its slice_info.config could not be read ({type(exc).__name__}: {exc}).") from exc
+    if not (result["grams"] > 0 and result["meters"] > 0):
+        raise OrcaError("Its slice_info.config reports no filament.")
+    return result
+
+
+def _run_orca(orca: Path, work: Path, plate: tm.Scene) -> dict[str, Any]:
+    """Slice one plate in a folder that holds the presets, without moving or turning its parts."""
+    plate.export(file_obj=str(work / "plate.3mf"))
+    command = [str(orca), "--load-settings", "machine.json;process.json", "--load-filaments", "filament.json"]
+    command += ["--curr-bed-type", "Textured PEI Plate", "--arrange", "0", "--orient", "0"]
+    command += ["--slice", "0", "--export-3mf", "plate.gcode.3mf", "plate.3mf"]
+    for path in work.glob("*.log"):
+        path.unlink()
+    try:
+        proc = subprocess.run(
+            command,
+            cwd=work,  # it writes its logs there
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            errors="replace",
+            timeout=ORCA_TIMEOUT_SEC,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise OrcaError(f"It timed out after {ORCA_TIMEOUT_SEC} s.") from None
+    except OSError as exc:
+        raise OrcaError(f"It could not be started: {exc}.") from exc
+    if proc.returncode != 0:
+        log = "\n".join(path.read_text(encoding="utf8", errors="replace") for path in work.glob("*.log"))
+        reason = (log.strip() or proc.stderr.strip() or proc.stdout.strip())[-500:]
+        raise OrcaError(f"It stopped with code {proc.returncode}: {reason}")
+    return _read_orca_result(work / "plate.gcode.3mf")
+
+
+def _slice_with_orca(
+    orca: Path, plate: tm.Scene, printer_id: str, material: str, layer_height_mm: float, infill_pct: int
+) -> dict[str, Any]:
+    """Slice a packed plate with the presets that OrcaSlicer ships for this printer and material."""
+    presets = _load_orca_presets(orca, printer_id, material)
+    presets["process"].update(layer_height=f"{layer_height_mm:g}", sparse_infill_density=f"{infill_pct}%")
+    with tempfile.TemporaryDirectory() as td:
+        work = Path(td)
+        for kind, preset in presets.items():
+            (work / f"{kind}.json").write_text(json.dumps({**preset, "type": kind, "from": "system"}), encoding="utf8")
+        try:
+            result = _run_orca(orca, work, plate)
+        except OrcaError as exc:
+            if "slicing or export error" not in str(exc):
+                raise
+            # It does not say which part it could not slice, so try them one by one.
+            refused = []
+            for name, mesh in plate.geometry.items():
+                try:
+                    _run_orca(orca, work, tm.Scene({name: mesh}))
+                except OrcaError:
+                    refused.append(name)
+            if not refused:
+                raise
+            raise OrcaError(
+                f"It cannot slice {', '.join(refused)}. The usual reason is an empty first layer, because the part rests "
+                "on an edge or a point. Turn it onto a flat side with print_rotation, or give it one."
+            ) from None
+    return {**result, "presets": {kind: preset["name"] for kind, preset in presets.items()}}
 
 
 def slice_plate_analysis(
@@ -1229,6 +1424,7 @@ def slice_plate_analysis(
     slicer_backend = "benchform-analytical"
     orca = find_orcaslicer_cli()
     orca_error: str | None = None
+    orca_presets: dict[str, str] | None = None
 
     if fits:
         plate = tm.Scene()
@@ -1246,61 +1442,24 @@ def slice_plate_analysis(
         footprint = [round(max_x - min_x, 2), round(max_y - min_y, 2)]
 
         if output_3mf or (run_orca and orca is not None):
-            with tempfile.TemporaryDirectory() as td:
-                target_3mf = output_3mf.resolve() if output_3mf else (Path(td) / "plate.3mf")
+            if output_3mf:
+                target_3mf = output_3mf.resolve()
                 target_3mf.parent.mkdir(parents=True, exist_ok=True)
                 plate.export(file_obj=str(target_3mf))
-                if output_3mf:
-                    exported_3mf = str(target_3mf)
+                exported_3mf = str(target_3mf)
 
-                if run_orca and orca is not None:
-                    out_dir = Path(td) / "orca_out"
-                    out_dir.mkdir(exist_ok=True)
-                    try:
-                        proc = subprocess.run(
-                            [str(orca), "--slice", "0", "--outputdir", str(out_dir), str(target_3mf)],
-                            capture_output=True,
-                            text=True,
-                            timeout=45,
-                            check=False,
-                        )
-                    except subprocess.TimeoutExpired:
-                        orca_error = (
-                            f"OrcaSlicer CLI ({orca}) timed out after 45s; fell back to analytical estimates "
-                            "(set BENCHFORM_ORCASLICER=0 to disable)."
-                        )
-                    except OSError as exc:
-                        orca_error = (
-                            f"Could not execute OrcaSlicer CLI ({orca}): {exc}; fell back to analytical estimates."
-                        )
-                    else:
-                        if proc.returncode != 0:
-                            stderr_tail = (proc.stderr or proc.stdout or "").strip()[-500:]
-                            orca_error = (
-                                f"OrcaSlicer CLI ({orca}) exited with code {proc.returncode}"
-                                + (f": {stderr_tail}" if stderr_tail else "")
-                                + "; fell back to analytical estimates (set BENCHFORM_ORCASLICER=0 to disable)."
-                            )
-                        else:
-                            gcode_3mf = next(out_dir.glob("*.gcode.3mf"), None)
-                            if gcode_3mf is None:
-                                orca_error = (
-                                    f"OrcaSlicer CLI ({orca}) exited 0 but produced no .gcode.3mf output; "
-                                    "fell back to analytical estimates."
-                                )
-                            else:
-                                orca_info, parse_err = _parse_orca_slice_info(gcode_3mf)
-                                if parse_err or not orca_info:
-                                    orca_error = (
-                                        f"{parse_err or 'Missing OrcaSlicer metadata'}; "
-                                        "fell back to analytical estimates."
-                                    )
-                                else:
-                                    slicer_backend = "orcaslicer-cli"
-                                    if orca_info.get("estimatedFilamentG"):
-                                        mass_g = round(float(orca_info["estimatedFilamentG"]), 2)
-                                    if orca_info.get("estimatedSeconds"):
-                                        est_minutes = max(1, round(float(orca_info["estimatedSeconds"]) / 60.0))
+            if run_orca and orca is not None:
+                try:
+                    sliced = _slice_with_orca(orca, plate, profile["id"], mat_id, layer_h, infill)
+                except (OrcaError, OSError, ValueError) as exc:
+                    orca_error = (
+                        f"OrcaSlicer ({orca}) did not slice this plate, so the numbers are Benchform's rough "
+                        f"estimates. {exc} Set BENCHFORM_ORCASLICER=0 to turn OrcaSlicer off."
+                    )
+                else:
+                    slicer_backend = "orcaslicer-cli"
+                    orca_presets = sliced["presets"]
+                    mass_g, filament_m, est_minutes = sliced["grams"], sliced["meters"], sliced["minutes"]
 
     return {
         "passed": fits,
@@ -1308,6 +1467,7 @@ def slice_plate_analysis(
         "slicerBackend": slicer_backend,
         "orcaAvailable": orca is not None,
         "orcaError": orca_error,
+        "orcaPresets": orca_presets,
         "printer": profile,
         "material": mat,
         "layerHeightMm": layer_h,

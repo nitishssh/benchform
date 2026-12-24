@@ -7,13 +7,13 @@ Resolve paths relative to this `SKILL.md`. Use `uv run --python 3.12 "<skill>/sc
 
 ## Canonical Electromechanical Agent Loop (MCP)
 
-Benchform exposes 6 stdio MCP tools (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked:
+Benchform exposes the 6 stdio MCP tools below (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked. Tools 3 to 6 stop after `timeout_sec` seconds (300 unless you set it). The error names the line that was running, and the next call works as usual.
 1. `get_rig(project)` — inspect `rig.json`, overlaid `.benchform/pcb-facts.json`, staleness warnings, and resolved `model.py` / `cad/model.py`.
 2. `verify_pcb(project, entry, generate_gerbers, generate_glb, timeout_sec)` — compile `pcb/*.tsx` via the isolated Node/`tscircuit` worker, run ERC/DRC, and write `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`.
-3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP. With `run_geospec=False` nothing is checked: `passed` is `null` and `checksRun` is `false`. Never report that as a pass.
-4. `check_geospec(project, params, printer, check_swept)` — run exact OCCT `BRepExtrema` clearances, interference volumes, wall thickness, PCB keep-out checks, swept-pose collisions, overhangs, and bounds.
-5. `slice_plate(project, params, printer, material, layer_height_mm, infill_pct, output_3mf, use_orca)` — pack printable parts, run external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or analytical fallback, and return filament/time/overhang/bed-fit telemetry.
-6. `capture_views(project, views, width, height, output_dir, include_images)` — render multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry.
+3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept, timeout_sec)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP. With `run_geospec=False` nothing is checked: `passed` is `null` and `checksRun` is `false`. Never report that as a pass.
+4. `check_geospec(project, params, printer, check_swept, timeout_sec)` — run exact OCCT `BRepExtrema` clearances, interference volumes, wall thickness, PCB keep-out checks, swept-joint collisions, overhangs, and bounds.
+5. `slice_plate(project, params, printer, material, layer_height_mm, infill_pct, output_3mf, use_orca, timeout_sec)` — pack printable parts, run external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or analytical fallback, and return filament/time/overhang/bed-fit telemetry. `slicerBackend` says where the time and filament come from. `orcaslicer-cli` is a real slice. `benchform-analytical` is a rough estimate that can be several times too low, so call it an estimate. `orcaError` says why OrcaSlicer could not slice the plate.
+6. `capture_views(project, params, views, width, height, output_dir, include_images, timeout_sec)` — render multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry. With `params` it pictures a variant and leaves the project as it is.
 
 Typical closed-loop workflow for a PCB + enclosure or articulated mechanism:
 1. Author `rig.json` (and `pcb/carrier.tsx` if designing electronics). Add `.benchform/` to the project `.gitignore`.
@@ -41,7 +41,7 @@ joints = [
 ]
 ```
 
-GeoSpec sweeps multi-joint assemblies across pose samples (`checkSweptJoints`, default `true`) using exact OCCT booleans and ignores intra-chain ancestor/descendant pairs.
+GeoSpec also checks the joints in motion (`checkSweptJoints`, default `true`). Each joint moves alone through its whole range, and no part travels more than 0.2 mm between two checks. `pose` in a clash is where the parts first touch, coming from the rest position. Several joints moving together are only checked along the simulated motion and at the ends of their ranges, so a pass does not cover every combination. In motion, overlaps less than about 0.2 mm deep can go unreported. Parts that already overlap as modelled are listed under `interferences` only: check the motion again after fixing them.
 
 **CadQuery watertight geometry rules (important):** Every part is tessellated with `shape.tessellate(0.04, 0.12)` and must satisfy `trimesh.Trimesh(...).is_volume == True`. Avoid OCCT `sphere()` poles and 360° `spline()` revolves; prefer flat-capped `threePointArc` revolves, filleted cylinders/ellipses, boxes, and `loft(ruled=True)`. Avoid unioning coplanar faces at identical heights before filleting.
 

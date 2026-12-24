@@ -218,13 +218,18 @@ export function computeBedLayout(serverSlice = null) {
   S.bedLayout = { fits, bed: [bx, by, bz], offsets, boxes, maxZ: serverSlice?.maxHeightMm ?? maxZ, totalVol, footprint, overflowIds }
 }
 
+function setSlicing(on) {
+  S.sliceLoading = on
+  document.body.toggleAttribute('data-slicing', on)
+}
+
 export function fetchSlice(fitOnDone = false) {
   if (!S.model) return
   if (S.sliceAbort) S.sliceAbort.abort()
   const ctrl = new AbortController()
   S.sliceAbort = ctrl
   const target = S.model
-  S.sliceLoading = true
+  setSlicing(true)
   S.sliceError = null
   S.printPlaying = false
   if (S.tool === 'steps') actions.panel?.()
@@ -234,29 +239,38 @@ export function fetchSlice(fitOnDone = false) {
     layer_height_mm: String(S.layerH),
     infill_pct: String(S.infillPct),
   })
-  fetch('slice?' + q.toString(), { signal: ctrl.signal })
-    .then(async r => {
-      const data = await r.json()
-      if (!r.ok) throw Error(data.error || 'Slice request failed')
-      return data
-    })
-    .then(data => {
-      if (S.model !== target) return
-      S.sliceReport = data
-      S.sliceLoading = false
-      S.sliceError = null
-      computeBedLayout(data)
-      if (S.mode === 2 && S.buildView === 'bed') {
-        ensurePrinterScene()
-        if (fitOnDone) actions.fit?.()
-        actions.refresh?.()
-        actions.bars?.()
-      }
-      if (S.tool === 'steps') actions.panel?.()
+  const ask = async more => {
+    const r = await fetch('slice?' + q.toString() + more, { signal: ctrl.signal })
+    const data = await r.json()
+    if (!r.ok) throw Error(data.error || 'Slice request failed')
+    return data
+  }
+  const show = (data, slicing) => {
+    if (S.model !== target) return
+    S.sliceReport = data
+    setSlicing(slicing)
+    computeBedLayout(data)
+    if (S.mode === 2 && S.buildView === 'bed') {
+      ensurePrinterScene()
+      if (fitOnDone) actions.fit?.()
+      fitOnDone = false
+      actions.refresh?.()
+      actions.bars?.()
+    }
+    if (S.tool === 'steps') actions.panel?.()
+  }
+  ask('')
+    .then(async data => {
+      // OrcaSlicer needs seconds. Show the estimate until then, and wait for the settings to stop changing.
+      const slicing = data.orcaAvailable && data.passed
+      show(data, slicing)
+      if (!slicing) return
+      await new Promise(done => setTimeout(done, 300))
+      show(await ask('&orca=1'), false)
     })
     .catch(err => {
       if (err.name === 'AbortError' || S.model !== target) return
-      S.sliceLoading = false
+      setSlicing(false)
       S.sliceError = err.message
       if (S.tool === 'steps') actions.panel?.()
     })
@@ -278,6 +292,7 @@ export function estimatePrint() {
       maxZ: sr.maxHeightMm || S.bedLayout?.maxZ || 0,
       backend: sr.slicerBackend || 'benchform-analytical',
       orcaError: sr.orcaError || null,
+      orcaPreset: sr.orcaPresets?.process || null,
     }
   }
   const maxZ = S.bedLayout?.maxZ || 0, volCm3 = (S.bedLayout?.totalVol || 0) / 1000
@@ -287,7 +302,7 @@ export function estimatePrint() {
   const filamentM = massG / (mat.density * Math.PI * 0.875 * 0.875)
   const minutes = volCm3 > 0 ? Math.max(4, Math.round((volCm3 * (0.2 / S.layerH) * (0.55 + (0.45 * S.infillPct) / 100) * 1.65) / mat.speed + 4)) : 0
   const hrs = Math.floor(minutes / 60), mins = minutes % 60
-  return { mat, totalLayers, massG, filamentM, minutes, timeStr: hrs ? hrs + 'h ' + mins + 'm' : mins + ' min', maxZ, backend: 'benchform-analytical', orcaError: null }
+  return { mat, totalLayers, massG, filamentM, minutes, timeStr: hrs ? hrs + 'h ' + mins + 'm' : mins + ' min', maxZ, backend: 'benchform-analytical', orcaError: null, orcaPreset: null }
 }
 
 // Put the nozzle at (x, y, z) in bed coordinates using the axes this printer really moves
@@ -594,9 +609,9 @@ export function steps() {
   const ps = S.model.parts, prints = ps.filter(p => p.role === 'print'), others = ps.filter(p => p.role !== 'print'), buys = ps.filter(p => p.role === 'buy')
   const image = list => '<img alt="" src="' + actions.thumb(list.map(p => p.id)) + '">'
   const est = estimatePrint(), prof = getPrinter(), fits = S.bedLayout ? S.bedLayout.fits : true
-  const orcaDisclosure = est.orcaError
-    ? '<details class="stack"><summary><span class="pill-amber">⚠ Analytical · OrcaSlicer error</span></summary><p>' + esc(est.orcaError) + '</p></details>'
-    : ''
+  const source = est.orcaError
+    ? '<details class="stack"><summary><span class="pill-amber">⚠ Rough estimate · OrcaSlicer could not slice this</span></summary><p>' + esc(est.orcaError) + '</p></details>'
+    : '<p id="printSource">' + (est.orcaPreset ? 'Sliced by OrcaSlicer · ' + esc(est.orcaPreset) : S.sliceLoading ? 'Slicing…' : 'Rough estimate, not sliced') + '</p>'
   const sliceErrRow = S.sliceError
     ? '<div class="row stack"><span class="pill-warn">✕ ' + esc(S.sliceError) + '</span><button id="retrySlice" class="soft">Retry</button></div>'
     : ''
@@ -608,7 +623,7 @@ export function steps() {
           '<div class="row"><label class="field grow">Layer<select id="layerSel">' + withCurrent([0.12, 0.16, 0.2, 0.28], S.layerH).map(v => '<option value="' + v + '" ' + (v === S.layerH ? 'selected' : '') + '>' + (+v.toFixed(2) === v ? v.toFixed(2) : v) + ' mm</option>').join('') + '</select></label><label class="field grow">Infill<select id="infillSel">' + withCurrent([15, 20, 40, 100], S.infillPct).map(v => '<option value="' + v + '" ' + (v === S.infillPct ? 'selected' : '') + '>' + v + '%</option>').join('') + '</select></label></div>' +
           '<div class="statgrid' + (S.sliceLoading ? ' busy' : '') + '" aria-live="polite" aria-busy="' + S.sliceLoading + '"><div class="stat"><small>Est. filament</small><b>' + est.massG.toFixed(1) + ' g · ' + est.filamentM.toFixed(1) + ' m</b></div><div class="stat"><small>Est. print time</small><b>~' + est.timeStr + '</b></div><div class="stat"><small>Layers</small><b>' + est.totalLayers + ' (' + est.maxZ.toFixed(1) + ' mm)</b></div><div class="stat"><small>Plate footprint</small><b>' + (S.bedLayout ? S.bedLayout.footprint[0].toFixed(0) + '×' + S.bedLayout.footprint[1].toFixed(0) : '0×0') + ' mm</b></div></div>' +
           (S.model.print?.warnings || []).map(w => '<p>' + esc(w) + '</p>').join('') +
-          sliceErrRow + orcaDisclosure + '</div>'
+          source + sliceErrRow + '</div>'
         : '<div class="row stack"><span class="num">1</span><div><b>Print ' + prints.length + ' parts</b><p>' + prints.map(p => esc(p.name)).join(', ') + '</p></div></div>') +
       '</div>'
     : '<div class="buildrow"><p>No printable parts (<code>role="print"</code>) in this model.</p></div>'

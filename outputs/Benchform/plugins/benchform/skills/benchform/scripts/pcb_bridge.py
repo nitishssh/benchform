@@ -73,8 +73,26 @@ def resolve_worker_script() -> Path:
     return Path(override).resolve() if override else DEFAULT_WORKER
 
 
-def _kill_process_tree(proc: subprocess.Popen[Any]) -> None:
-    """Terminate the worker and any child processes cleanly on Windows and POSIX."""
+def _descendants(pid: int) -> list[int]:
+    """Every process that this one started, directly or not, from the POSIX ps command."""
+    children: dict[int, list[int]] = {}
+    try:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5, check=False)
+        for row in listing.stdout.splitlines():
+            child, parent = map(int, row.split())
+            children.setdefault(parent, []).append(child)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    found, todo = [], [pid]
+    while todo:
+        started = children.get(todo.pop(), [])
+        found.extend(started)
+        todo.extend(started)
+    return found
+
+
+def kill_process_tree(proc: subprocess.Popen[Any]) -> None:
+    """Terminate a process and everything it started, on Windows and POSIX. It must lead its own POSIX session."""
     if proc.poll() is not None:
         return
     if os.name == "nt":
@@ -85,13 +103,19 @@ def _kill_process_tree(proc: subprocess.Popen[Any]) -> None:
                 timeout=10,
                 check=False,
             )
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             pass
     else:
+        started = _descendants(proc.pid)  # some lead a session of their own, so ending the group is not enough
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
+        for pid in started:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
     try:
         proc.kill()
     except OSError:
@@ -207,7 +231,7 @@ def verify_pcb_project(
         try:
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            _kill_process_tree(proc)
+            kill_process_tree(proc)
             err_fh.seek(0)
             stderr_tail = err_fh.read(2048).decode("utf8", errors="replace").strip()
             return {
