@@ -1,6 +1,6 @@
 # Benchform TODOS
 
-## P2 — Pure-Python KiCad `.kicad_pcb` / STEP Board Importer & Dev-Board Presets (v0.9.0)
+## P2 — Pure-Python KiCad `.kicad_pcb` / STEP Board Importer & Dev-Board Presets (v0.11.0)
 - **What:** Add a pure-Python ECAD adapter that parses KiCad `.kicad_pcb` S-expressions and STEP board assemblies (plus 5-10 preset profiles: ESP32-S3-DevKitC, Seeed Xiao, Adafruit Feather, RPi Zero 2W) into the shared `.benchform/pcb-facts.json` contract.
 - **Why:** Most hardware builders design enclosures around KiCad boards or off-the-shelf dev boards rather than writing `tscircuit` TSX. Reusing `.benchform/pcb-facts.json` unlocks 90% of hardware workflows with zero Node dependencies.
 - **Pros:** 100% Python/`uv`-only; reuses v0.8.0's `load_rig()`, GeoSpec keep-out checks, and Studio PCB preview unchanged.

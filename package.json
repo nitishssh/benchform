@@ -1,6 +1,6 @@
 {
   "name": "benchform-workspace",
-  "version": "0.8.8",
+  "version": "0.9.0",
   "private": true,
   "license": "MIT",
   "description": "Development workspace, bundler, packager, and test runner for Benchform",
@@ -13,10 +13,12 @@
     "test:geospec": "uv run --python 3.12 tests/test_geospec.py",
     "test:pcb": "uv run --python 3.12 tests/test_pcb.py",
     "test:mcp": "uv run --python 3.12 tests/test_mcp.py",
+    "test:strength": "uv run --python 3.12 tests/test_strength.py",
+    "test:lab": "uv run --python 3.12 tests/test_lab.py",
     "test:reachy": "uv run --python 3.12 tests/test_reachy.py",
     "test:try": "uv run --python 3.12 tests/test_try.py",
     "test:ui": "uv run --python 3.12 tests/test_ui.py",
-    "check": "npm run build && npm run pack && npm run test && npm run test:geospec && npm run test:pcb && npm run test:mcp"
+    "check": "npm run build && npm run pack && npm run test && npm run test:geospec && npm run test:pcb && npm run test:mcp && npm run test:strength && npm run test:lab"
   },
   "devDependencies": {
     "@tscircuit/core": "0.0.2559",

@@ -54,9 +54,11 @@ See [outputs/Benchform/Getting-started.md](outputs/Benchform/Getting-started.md)
 | `npm run test` | Run backend, STEP/3MF/STL export, `/slice`, `/pcb/*` security, packaging, and live-reload tests |
 | `npm run test:geospec` | Run exact B-Rep GeoSpec, multi-joint 3-way FK parity, joint motion, and OrcaSlicer tests |
 | `npm run test:pcb` | Run offline `tscircuit` sidecar, `pcb-facts.json` staleness, failure-path, and timeout tests |
-| `npm run test:mcp` | Run bounded LRU/lazy-eval unit tests + live stdio MCP tool tests (all 6 tools, time limits, and cancel) |
-| `npm run test:ui` | Run headless Playwright E2E tests (demo, live reload, Checks, and ESP32 PCB inspector) |
-| `npm run check` | Run `build` -> `pack` -> `test` -> `test:geospec` -> `test:pcb` -> `test:mcp` |
+| `npm run test:mcp` | Run bounded LRU/lazy-eval unit tests + live stdio MCP tool tests (all tools, time limits, and cancel) |
+| `npm run test:strength` | Compare the strength check with textbook formulas, and check that it rejects a weak lid |
+| `npm run test:lab` | Run the background lab with planted hangs, crashes, and a restart |
+| `npm run test:ui` | Run headless Playwright E2E tests (demo, live reload, Checks, Lab, and ESP32 PCB inspector) |
+| `npm run check` | Run `build` -> `pack` -> `test` -> `test:geospec` -> `test:pcb` -> `test:mcp` -> `test:strength` -> `test:lab` |
 
 > Add `.benchform/` to your project `.gitignore` — generated PCB artifacts (`.benchform/pcb-facts.json`, Gerbers, SVG, GLB) are local build outputs.
 

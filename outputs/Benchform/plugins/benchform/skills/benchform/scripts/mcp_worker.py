@@ -15,32 +15,40 @@
 from __future__ import annotations
 
 import base64
-import faulthandler
 import json
-import os
-import queue
 import secrets
 import sys
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import geospec as gs
+import loads
+import measure
 import pcb_bridge
 import studio
+from mcp_server import Worker, script_command
+from worker_loop import serve
 
 SESSION_CACHE_MAX = 4
 _SESSION_CACHE: OrderedDict[Path, studio.ModelSession] = OrderedDict()
 _SESSION_CACHE_LOCK = threading.Lock()
 
 TOOLS: dict[str, Callable[..., Any]] = {}
+STRENGTH = Worker(
+    script_command(SCRIPTS_DIR / "strength.py"),
+    name="strength process",
+    starting=(
+        "The strength check is still getting its packages ready. The first start downloads about 90 MB. Nothing was "
+        "checked yet. Call this tool again: each call waits up to 45 seconds."
+    ),
+)
 
 
 def tool(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -270,6 +278,38 @@ def slice_plate(
     return json.dumps(report, indent=2, allow_nan=False)
 
 
+def _solve(**job: Any) -> dict[str, Any]:
+    return STRENGTH.call("solve", job, limit=3600)  # the call that needs the answer has a shorter limit of its own
+
+
+@tool
+def check_strength(project: str, params: dict[str, float] | None = None) -> str:
+    """Work out how far printed parts bend and how close they are to breaking under the loads in rig.json."""
+    started = time.perf_counter()
+    session, (scene, shapes, _meshes) = _eval_project(project, params=params)
+    report = loads.check_loads(scene, shapes, session.effective_rig(scene), _solve)
+    report.update(_params_report(session, scene))
+    report["durationMs"] = round((time.perf_counter() - started) * 1000, 1)
+    return json.dumps(report, indent=2, allow_nan=False)
+
+
+def describe_model(project: str, model: str | None = None) -> dict[str, Any]:
+    """For the lab: the dimensions, parts and loads of a model."""
+    return measure.describe(Path(project), model)
+
+
+def prepare_strength(project: str) -> None:
+    """For the lab: wait for the strength process, whose first start downloads its packages."""
+    STRENGTH.start().result()
+
+
+def measure_design(project: str, model: str | None, params: dict[str, float], **goal: Any) -> dict[str, Any]:
+    """For the lab: run one design through its checks."""
+    started = time.perf_counter()
+    result = measure.measure(measure.open_design(Path(project), model), params, solve=_solve, **goal)
+    return {**result, "seconds": round(time.perf_counter() - started, 2)}
+
+
 def _launch_chromium(pw: Any) -> Any:
     args = ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
     last_err: Exception | None = None
@@ -408,50 +448,5 @@ def capture_views(
     return [json.dumps(summary, indent=2, allow_nan=False), *image_blocks]
 
 
-@contextmanager
-def _traced(limit: float) -> Iterator[None]:
-    """Print where a call is when its time runs out. mcp_server.py ends this process 1 s later and passes that on."""
-
-    def show() -> None:
-        faulthandler.cancel_dump_traceback_later()
-        faulthandler.dump_traceback()
-
-    timer = threading.Timer(limit, show)  # the design stands still while a Python thread reads its stack
-    timer.daemon = True
-    timer.start()
-    faulthandler.dump_traceback_later(limit + 0.5)  # but a busy CAD kernel blocks every Python thread
-    try:
-        yield
-    finally:
-        timer.cancel()
-        faulthandler.cancel_dump_traceback_later()
-
-
-def serve() -> None:
-    """Answer requests in order until stdin closes, which means the MCP server is gone."""
-    out = os.fdopen(os.dup(1), "w", encoding="utf8", newline="\n")
-    os.dup2(2, 1)  # a print() in model.py must not corrupt the replies
-    requests: queue.Queue[str] = queue.Queue()
-
-    def read() -> None:
-        for line in sys.stdin.buffer:
-            requests.put(line.decode("utf8"))
-        os._exit(0)
-
-    threading.Thread(target=read, daemon=True).start()
-    faulthandler.enable()  # a crash in the CAD kernel prints the line of model.py that led to it
-    out.write(json.dumps({"ready": True}) + "\n")
-    out.flush()
-    while True:
-        request = json.loads(requests.get())
-        try:
-            with _traced(request["limit"]):
-                reply = {"id": request["id"], "result": TOOLS[request["tool"]](**request["args"])}
-        except Exception as exc:
-            reply = {"id": request["id"], "error": str(exc) or type(exc).__name__}
-        out.write(json.dumps(reply) + "\n")
-        out.flush()
-
-
 if __name__ == "__main__":
-    serve()
+    serve({**TOOLS, **{fn.__name__: fn for fn in (describe_model, prepare_strength, measure_design)}})

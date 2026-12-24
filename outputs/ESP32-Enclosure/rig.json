@@ -49,6 +49,17 @@
       }
     ]
   },
+  "loads": [
+    {
+      "name": "lid_push",
+      "part": "top_lid",
+      "newtons": 30,
+      "hold": "bottom_shell",
+      "push": {"side": "+Z", "at": [0, -8], "radius": 7},
+      "maxBendMm": 0.06,
+      "minSafety": 2
+    }
+  ],
   "bindings": [
     {
       "source": "ESP32.GPIO18",

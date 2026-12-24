@@ -1,19 +1,23 @@
 ---
 name: benchform
-description: Create or revise parametric mechanical parts, multi-joint assemblies, and code-first tscircuit PCBs in Benchform; run rig.json GeoSpec B-Rep clearance, wall-thickness, keep-out, and swept-joint collision checks; verify PCBs (ERC/DRC/Gerbers/SVG/GLB) via verify_pcb; simulate multi-joint MuJoCo dynamics; preview 3D printer slicing and animated assembly; or export STEP, STL, and 3MF bundles.
+description: Create or revise parametric mechanical parts, multi-joint assemblies, and code-first tscircuit PCBs in Benchform; run rig.json GeoSpec B-Rep clearance, wall-thickness, keep-out, and swept-joint collision checks; verify PCBs (ERC/DRC/Gerbers/SVG/GLB) via verify_pcb; simulate multi-joint MuJoCo dynamics; preview 3D printer slicing and animated assembly; check strength under load; run long unattended design studies in the background lab; or export STEP, STL, and 3MF bundles.
 ---
 
 Resolve paths relative to this `SKILL.md`. Use `uv run --python 3.12 "<skill>/scripts/studio.py" "<project>"` to start the local 3D Studio (add `--port <N>`, `--printer <id>`, `--workshop`, or `--no-browser`). One-shot CLI modes: `--geospec`, `--verify-pcb`, `--export "<out.zip>"`. For a quick demo add `--demo` with a new project directory. On Windows launch background Studio servers with `Start-Process -WindowStyle Hidden`, quoted paths, and redirected output to a unique work log; verify the printed loopback URL and `/scene`, and report the URL and PID. Do not run untrusted `model.py` or `pcb/*.tsx` files.
 
 ## Canonical Electromechanical Agent Loop (MCP)
 
-Benchform exposes the 6 stdio MCP tools below (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked. Tools 3 to 6 stop after `timeout_sec` seconds (300 unless you set it). The error names the line that was running, and the next call works as usual.
+Benchform exposes the 10 stdio MCP tools below (`scripts/mcp_server.py`, wired via `.mcp.json`). On the first start they download about 1 GB of CAD packages. If a tool says they are not ready, call it again until it succeeds; do not report unchecked geometry as checked. Tools 3 to 7 stop after `timeout_sec` seconds (300 unless you set it). The error names the line that was running, and the next call works as usual.
 1. `get_rig(project)` — inspect `rig.json`, overlaid `.benchform/pcb-facts.json`, staleness warnings, and resolved `model.py` / `cad/model.py`.
 2. `verify_pcb(project, entry, generate_gerbers, generate_glb, timeout_sec)` — compile `pcb/*.tsx` via the isolated Node/`tscircuit` worker, run ERC/DRC, and write `.benchform/pcb-facts.json`, Gerbers, `pcb.svg`, and `pcb.glb`.
 3. `build_cad(project, params, run_geospec, export_zip, printer, check_swept, timeout_sec)` — compile CadQuery geometry + multi-joint MuJoCo motion, run exact OCCT B-Rep GeoSpec (including swept-joint collision checks), and optionally export a build ZIP. With `run_geospec=False` nothing is checked: `passed` is `null` and `checksRun` is `false`. Never report that as a pass.
 4. `check_geospec(project, params, printer, check_swept, timeout_sec)` — run exact OCCT `BRepExtrema` clearances, interference volumes, wall thickness, PCB keep-out checks, swept-joint collisions, overhangs, and bounds.
 5. `slice_plate(project, params, printer, material, layer_height_mm, infill_pct, output_3mf, use_orca, timeout_sec)` — pack printable parts, run external OrcaSlicer CLI sidecar if installed (strict AGPLv3 isolation) or analytical fallback, and return filament/time/overhang/bed-fit telemetry. `slicerBackend` says where the time and filament come from. `orcaslicer-cli` is a real slice. `benchform-analytical` is a rough estimate that can be several times too low, so call it an estimate. `orcaError` says why OrcaSlicer could not slice the plate.
 6. `capture_views(project, params, views, width, height, output_dir, include_images, timeout_sec)` — render multi-angle PNG screenshots (`iso`, `front`, `right`, `top`, `section`, `exploded`, `bed`) paired with hard GeoSpec telemetry. With `params` it pictures a variant and leaves the project as it is.
+7. `check_strength(project, params, timeout_sec)` — work out how far printed parts bend and how close they are to breaking under the `loads` in `rig.json`. The first use downloads about 60 to 95 MB more.
+8. `start_study(project, reason, prediction, variants, sweep, search, model, timeout_sec)` — queue designs for the background lab and return at once. Give exactly one of `variants`, `sweep` or `search`.
+9. `get_study(project, study, design, wait_sec)` — read how the lab is doing. This is all a new chat needs to go on.
+10. `stop_study(project, study)` — end one study or all of them, including a stuck design. Finished results stay.
 
 Typical closed-loop workflow for a PCB + enclosure or articulated mechanism:
 1. Author `rig.json` (and `pcb/carrier.tsx` if designing electronics). Add `.benchform/` to the project `.gitignore`.
@@ -58,6 +62,47 @@ Write `pcb.mountingHolesMm` as `[x, y]` pairs in mm from the board centre, for e
 `print` (`printer`, `material`, `layerHeightMm`, `infillPct`, or a custom `bedMm`) sets the starting values in **Build it**. The studio shows a warning and uses a default for unsupported values; slicing and exports reject them.
 
 GeoSpec `passed` is `false` when parts overlap, a gap is below `minClearanceMm`, a printable wall is below `minWallMm`, a keep-out is entered, a swept joint pose collides, bounds are exceeded, `.benchform/pcb-facts.json` is corrupt, or any check raises an error (never treat `errors` as a pass). List intentional overlaps or tight fits in `geospec.ignorePairs`. Never start a physical printer from this workflow.
+
+## Loads
+
+The other checks do not notice a part that is too weak. `check_geospec` lists loads it did not check in `loadsNotChecked`. Say in `rig.json` what each part must carry:
+
+```json
+"loads": [{"name": "lid_push", "part": "top_lid", "newtons": 30, "hold": "bottom_shell",
+           "push": {"side": "+Z", "at": [0, -8], "radius": 7}, "maxBendMm": 0.06, "minSafety": 2}]
+```
+
+- `hold` is the part it rests on, or an area. `push` is an area: a `side` (`+Z`, `-X`, …), optionally with a disc (`at` in mm on that side, and `radius`), or a `box` `[[x, y, z], [x, y, z]]`. The push goes into the side unless `direction` says otherwise.
+- `minSafety` (default 2) is how many times the load it takes to break the part. `breaks` says whether that happens in the plastic or between two layers, which depends on `print_rotation`.
+- Use it to compare designs, not to certify one. It assumes solid plastic, small bending and a slow push. It leaves out infill, impact, heat, creep and screws. Differences below 2% in bending or 5% in safety are noise. Say so when you report a result.
+
+## The lab: improve a design for hours
+
+Use the lab when the user wants a design improved, or experiments to run while they are away. It is a separate process. It goes on when the chat ends. After a crash or restart it continues where the log ends, as soon as the studio or an agent with Benchform starts again.
+
+1. Call `get_study(project)` first. If there is work already, go on from there, and read `notes.md`.
+2. Put what a good design must withstand in `rig.json`, above all `loads`. A search uses every weakness that no check covers.
+3. Draft `goal.json` and show it to the user:
+
+```json
+{
+  "title": "Lighter enclosure",
+  "improve": {"measure": "filamentG", "want": "lower", "target": 14.5},
+  "limits": {"printMinutes": {"max": 60}},
+  "change": {"wall": [1.6, 3.2], "clearance": [0.4, 1.5]},
+  "newShapes": false,
+  "budget": {"designs": 300, "hours": 12}
+}
+```
+
+   Measures: `filamentG`, `printMinutes`, `volumeCm3`, `widthMm`, `depthMm`, `heightMm`, `overhangPct`, `gapMm`, `wallMm`, and `<load>.bendMm` and `<load>.safety` for each load. `target` is optional.
+4. Queue the first study with `start_study`, open the studio and ask the user to approve the goal under **Lab**. **Never approve a goal, write the approval file or choose the winner yourself.** Any change to `goal.json`, `rig.json` or the model needs a new approval.
+5. Give each study a real reason and a prediction with numbers. Then compare the two. Try your own ideas from engineering sense first as `variants`, and use `search` to fine-tune. Sizes you leave out stay as in the best design so far.
+6. For a new shape (`newShapes: true`), copy the model to a file of its own such as `ideas/ribbed_lid.py`, keep all parts and their roles, and pass it as `model`. Use a new file for each version. The checks cannot see a missing feature such as a cable hole, so compare pictures and tell the user what is different.
+7. Do not poll. End your turn, or use `wait_sec`. After each study, write what you learned and what to try next in `notes.md`. If your app can schedule a message, let it call `get_study` each morning and pass on the first lines as the report.
+8. A study ends when its designs are measured, the goal is met, the budget is spent, or a search finds no real gain in 50 designs. The best design is then measured again in a new process. Only the user puts it to use, with **Use design** in the studio.
+
+Only Benchform writes `experiments.jsonl`: one line per design, never changed. `goal.json`, `experiments.jsonl` and `notes.md` belong to the project. `.benchform/lab/` can be deleted while the lab is not running. Without OrcaSlicer, filament and time are rough estimates: say so.
 
 ## Try it
 

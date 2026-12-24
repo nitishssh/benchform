@@ -1,5 +1,14 @@
 # Benchform changelog
 
+## 0.9.0
+
+- Let an agent improve a design for hours in the background. You approve the goal, the limits and the budget once in the studio. The lab then measures designs one after another, and goes on when the chat or the studio closes. After a crash or a restart it continues where it stopped: no finished result is lost or repeated.
+- Work out how far a printed part bends and when it breaks, with `loads` in `rig.json` and the new `check_strength` tool. The other checks accepted an enclosure lid that bends 2.8 times as much.
+- Add `start_study`, `get_study` and `stop_study`. A study is a list of variants, a sweep, or an automatic search. Every design is one line in `experiments.jsonl`, with its sizes, results, distance to each limit and the reason it was kept or rejected.
+- Show the goal, a short report and the best design under **Lab** in the studio. Only you can put a design from the lab to use, and the old one stays in the version history.
+- Report how close a design is to the gap and wall limits, not only whether it passes. `check_geospec` lists the loads it does not check.
+- A stuck CAD process now ends itself at its time limit, even if the program that started it is gone.
+
 ## 0.8.8
 
 - Stop a stuck design by itself. A design call now ends after 5 minutes, or after the `timeout_sec` you give it, and names the line it was on. Cancelling works too, and the next call runs as usual. Before, one stuck design blocked every call after it. Codex now waits for this limit instead of giving up first.

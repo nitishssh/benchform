@@ -84,6 +84,7 @@ async def run_tests() -> None:
             tools_resp = await session.list_tools()
             tool_names = {t.name for t in tools_resp.tools}
             expected = {"get_rig", "build_cad", "check_geospec", "slice_plate", "capture_views", "verify_pcb"}
+            expected |= {"check_strength", "start_study", "get_study", "stop_study"}
             assert expected <= tool_names, f"Missing tools: {expected - tool_names}"
             # Validate the agent-facing examples against the server's live input schemas.
             skill = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf8")
@@ -416,7 +417,11 @@ def run_protocol_unit_tests() -> None:
     import mcp_server
     import mcp_worker
 
-    assert set(mcp_server.TOOLS) == set(mcp_worker.TOOLS)
+    import studies
+
+    assert set(mcp_server.TOOLS) == set(mcp_worker.TOOLS) | set(mcp_server.LAB_TOOLS)
+    for name, fn in studies.TOOLS.items():
+        assert set(mcp_server.TOOLS[name][1]) == set(inspect.signature(fn).parameters) - {"worker", "cancelled"}, name
     for name, fn in mcp_worker.TOOLS.items():
         real = inspect.signature(fn).parameters
         declared = set(mcp_server.TOOLS[name][1])

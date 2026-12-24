@@ -33,6 +33,7 @@ export const paths = {
   reload: 'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
   printer: 'M6 9V3h12v6 M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2 M6 14h12v7H6z',
   layers: 'M12 2 2 7l10 5 10-5-10-5Z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  flask: 'M9 2h6M10 2v7L4 19a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3L14 9V2 M7 15h10',
   prev: 'M15 18l-6-6 6-6',
   next: 'M9 18l6-6-6-6',
   pcb: 'M4 5h16v14H4z M8 9h8v6H8z M2 9h2M2 15h2M20 9h2M20 15h2M9 3v2M15 3v2M9 19v2M15 19v2',

@@ -29,7 +29,9 @@ STUDIO_PATH = (
     / "studio.py"
 )
 
-NO_ORCA = {**os.environ, "BENCHFORM_ORCASLICER": "0"}  # the results must not depend on an installed OrcaSlicer
+# The results must not depend on an installed OrcaSlicer, nor touch the approvals of the person who runs the tests
+HOME = tempfile.TemporaryDirectory(prefix="benchform-home-")
+NO_ORCA = {**os.environ, "BENCHFORM_ORCASLICER": "0", "BENCHFORM_HOME": HOME.name}
 
 BAD_MODEL = """
 import cadquery as cq
@@ -384,6 +386,24 @@ def main() -> None:
                 # Open Checks panel -> verify persistent overlay toggle exists
                 page.locator("#checks").click()
                 page.wait_for_selector("#keepOverlay")
+
+                # The Lab appears with a goal, shows it in plain words, and only the button approves it
+                assert page.locator("#lab").is_hidden()
+                goal = {
+                    "title": "Lighter enclosure",
+                    "improve": {"measure": "filamentG", "want": "lower"},
+                    "change": {"wall": [1.6, 3.2]},
+                }
+                (esp_dir / "goal.json").write_text(json.dumps(goal), encoding="utf8")
+                page.wait_for_selector("#lab.needs")
+                page.locator("#lab").click()
+                page.wait_for_selector("#labApprove")
+                text = page.locator("#side").inner_text()
+                assert "Wall thickness: 1.6 to 3.2 (now 2.4)" in text and "lid_push: 30 N on top_lid" in text, text
+                assert not (Path(HOME.name) / "approvals.json").exists()
+                page.locator("#labApprove").click()
+                page.wait_for_selector("#labApprove", state="detached")
+                assert str(esp_dir.resolve()) in json.loads((Path(HOME.name) / "approvals.json").read_text(encoding="utf8"))
 
                 # Mobile header still fits on 375px
                 page.set_viewport_size({"width": 375, "height": 740})

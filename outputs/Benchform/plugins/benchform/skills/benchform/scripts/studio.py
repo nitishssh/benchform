@@ -39,7 +39,11 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 import geospec as gs
+import lab
+import loads
 import pcb_bridge
+from experiments import Log, Status, read_json, set_approval, shape_hash
+from goal import read_goal
 
 ASSETS = SCRIPTS_DIR.parent / "assets"
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -674,7 +678,7 @@ def _file_signature(path: Path) -> tuple[int, int]:
     return (st.st_mtime_ns, st.st_size)
 
 
-def _load_model_module(model_path: Path, rig: dict[str, Any] | None = None) -> SimpleNamespace:
+def load_model(model_path: Path, rig: dict[str, Any] | None = None) -> SimpleNamespace:
     """Execute a local model.py file with optional RIG context and validate required attributes."""
     init_globals = {"RIG": rig} if rig is not None else {}
     ns = SimpleNamespace(**runpy.run_path(str(model_path), init_globals=init_globals))
@@ -724,6 +728,8 @@ class ModelSession:
         self._slice_lock = threading.Lock()
         self._reachy_lock = threading.Lock()
         self._reachy = None
+        self._lab_lock = threading.Lock()
+        self._log = Log(self.root)
 
         if demo and not (self.root / "model.py").exists() and not (self.root / "cad" / "model.py").exists():
             self.root.mkdir(exist_ok=True, parents=True)
@@ -736,7 +742,7 @@ class ModelSession:
                 f"Model file not found: {self.model_path}. Create model.py (or set rig.json cad.entry) or run with --demo."
             )
 
-        self.module = _load_model_module(self.model_path, self.rig)
+        self.module = load_model(self.model_path, self.rig)
         self._model_sig = self._current_sig()
 
         if self.history_path.exists():
@@ -882,7 +888,110 @@ class ModelSession:
                 "pcbFactsStale": bool(self.rig.get("_pcbFactsStale")),
                 "jointCount": joint_count,
                 "sliceCacheEntries": len(self._slice_cache),
+                "lab": self.lab_brief(),
             }
+
+    def lab_status(self) -> Status:
+        with self._lab_lock:
+            return Status(self.root, list(self._log.refresh()))
+
+    def lab_brief(self) -> dict[str, Any] | None:
+        """Say whether the project has a goal, and whether something about it waits for the user."""
+        if not (self.root / "goal.json").is_file() and not self._log.path.is_file():
+            return None
+        status = self.lab_status()
+        return {"needsUser": status.needs_user() is not None, "working": status.approved and bool(status.open_studies())}
+
+    def lab_payload(self) -> dict[str, Any]:
+        """Everything the Lab panel shows."""
+        status = self.lab_status()
+        state = read_json(self.root / lab.STATE) or {}
+        rows: list[tuple[str, str]] = []
+        problem = status.goal_error
+        if status.goal is not None:
+            with self._lock:
+                scene = self.ensure_result()[0]
+                roles = {part["id"]: part["role"] for part in scene["parts"]}
+                try:
+                    wanted = loads.read_loads(self.effective_rig(scene), roles)
+                    read_goal(self.root, self.module.params, [load["name"] for load in wanted])
+                    rows = status.goal_rows(self.module.params, self.versions[-1], wanted)
+                except ValueError as exc:
+                    problem = str(exc)
+        best = status.kept[-1] if status.kept else None
+        return {
+            "title": status.goal["title"] if status.goal else "No goal yet",
+            "problem": problem or state.get("problem"),
+            "canApprove": problem is None and not self.model_changed(),
+            "goal": rows,
+            "approval": status.approval,
+            "approved": status.approved,
+            "slicerNote": bool(status.start and status.start["slicer"] != status.start["slicerFound"]),
+            "report": status.report()[:-1],
+            "needsUser": status.needs_user(),
+            "designs": len(status.designs),
+            "budget": status.goal["budget"]["designs"] if status.goal else 0,
+            "running": len(state.get("designs") or []) if lab.is_running(self.root) else 0,
+            "studies": [
+                {
+                    "id": study.id,
+                    "reason": study.record["reason"],
+                    "prediction": study.record["prediction"],
+                    "designs": len(study.designs),
+                    "kept": sum(design["result"] == "kept" for design in study.designs),
+                    "ended": study.ended,
+                }
+                for study in reversed(status.studies.values())
+            ][:8],
+            "winner": best and {
+                "id": best["id"],
+                "model": best.get("model"),
+                "used": status.used == best["id"],
+                "confirmed": best["id"] in status.rechecked,
+            },
+        }
+
+    def lab_action(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Do what the user clicked in the Lab panel: approve the goal, stop the lab, or use a design."""
+        action = req.get("action")
+        if action == "approve":
+            shown = self.lab_payload()
+            if not shown["canApprove"]:
+                raise ValueError(shown["problem"] or "The design changed on disk. Reload it first.")
+            if not shown["approval"] or req.get("approval") != shown["approval"]:
+                raise ValueError("The goal changed while you looked at it. Check it again.")
+            set_approval(self.root, shown["approval"])
+            self._log.add({"type": "approved", "goal": self.lab_status().goal})
+            lab.launch(self.root)
+        elif action == "stop":
+            set_approval(self.root, None)
+            self._log.add({"type": "stop", "study": None, "reason": "stopped by the user"})
+        elif action == "use":
+            return self._use_design(str(req.get("design")), req.get("revision"))
+        else:
+            raise ValueError("Unknown action.")
+        return self.lab_payload()
+
+    def _use_design(self, name: str, revision: Any) -> dict[str, Any]:
+        """Make a design from the lab the project's own, as a new version. A new shape replaces the model file."""
+        status = self.lab_status()
+        design = next((d for d in status.kept if d["id"] == name), None)
+        if design is None:
+            raise ValueError(f"{name} does not count any more. Measure it again.")
+        if revision != len(self.versions) or self.model_changed():
+            raise ValueError("The design changed. Reload it first.")
+        if design.get("model"):
+            source = self.root / design["model"]
+            if shape_hash(self.root, design["model"]) != design["shape"]:
+                raise ValueError(f"{design['model']} changed since {name} was measured. Measure it again.")
+            backup = self.model_path.with_name(f"{self.model_path.stem}-before-{name}.py")
+            if not backup.exists():
+                shutil.copyfile(self.model_path, backup)
+            shutil.copyfile(source, self.model_path)
+            self.reload_model()
+        payload = self.save_params(design["params"], len(self.versions))
+        self._log.add({"type": "used", "design": name, "rules": design["rules"]})
+        return payload
 
     def scene_payload(self, *, reloaded: bool = False, schema_reset: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -1014,7 +1123,7 @@ class ModelSession:
         with self._lock:
             new_rig = gs.load_rig(self.root)
             new_model_path = gs.resolve_model_path(self.root, new_rig)
-            new_module = _load_model_module(new_model_path, new_rig)
+            new_module = load_model(new_model_path, new_rig)
             defaults = _default_params(new_module)
 
             schema_reset = False
@@ -1205,7 +1314,7 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
                     if route == "reload":
                         payload = session.reload_model()
                         return self._send_json(payload)
-                    if route not in ("save", "try", "reachy"):
+                    if route not in ("save", "try", "reachy", "lab"):
                         return self.send_error(403)
                     ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
                     if ctype != "application/json":
@@ -1220,6 +1329,8 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
                         return self._send_json(session.reachy_step(req))
                     if route == "try":
                         return self._send_json(session.try_trajectory(req))
+                    if route == "lab" and isinstance(req, dict):
+                        return self._send_json(session.lab_action(req))
                     if not isinstance(req, dict) or "p" not in req or "revision" not in req:
                         raise ValueError("Request must include 'p' and 'revision'.")
                     payload = session.save_params(req["p"], req["revision"])
@@ -1229,6 +1340,8 @@ def make_handler(session: ModelSession, prefix: str, host_ref: list[str]) -> typ
                     return self._send_json(session.status_payload())
                 if route == "scene":
                     return self._send_json(session.scene_payload())
+                if route == "lab":
+                    return self._send_json(session.lab_payload())
                 if route == "geospec":
                     swept_q = (query.get("swept") or [""])[0].strip().lower()
                     check_swept = None if not swept_q else (swept_q not in ("0", "false", "no"))
@@ -1334,6 +1447,7 @@ def main() -> None:
         host_ref[0] = f"127.0.0.1:{server.server_port}"
         url = f"http://{host_ref[0]}{prefix}"
         print(url, flush=True)
+        threading.Thread(target=lab.resume, args=(session.root,), daemon=True).start()
         if not args.no_browser:
             webbrowser.open(url + ("#workshop" if args.workshop else ""))
         try:

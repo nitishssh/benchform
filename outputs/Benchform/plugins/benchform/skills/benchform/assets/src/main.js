@@ -3,6 +3,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { S, actions, agentRequest, $, all, bind, btn, click, copyText, dispose, easeInOutQuart, esc, fmt, icon, invalidate, line, paths, size, tabs, tell, toggle, unitMenu, units, wireUnits } from './state.js'
 import { anyJointMoved, applyJointPoseToMesh, getJoints, hasJoints, renderJointSlidersHtml, resetJointValues, setPoseFromMotionFrame, syncJointReadouts, wireJointSliders } from './joints.js'
+import { labPanel, openLab, paintLab } from './lab.js'
 import { applyPcbClipping, clearPcb3d, ensurePcb3d, hasPcb, pcbPanel } from './pcb.js'
 import { checksPanel, issueList, loadChecks, openChecks, paintChecks, rebuildGeoSpecMarks } from './checks.js'
 import { activeRig, applyStudy, chooseRig, clearProbe, initWorkshopGroups, inspectHit, lightDesk, motionSettings, rigPanel, roomFacing, showWorkshop, workshop } from './workshop.js'
@@ -270,7 +271,7 @@ async function load(p) {
     S.model = data; S.draft = null; setStale(data.modelChanged); draw(); tell(p ? 'Saved · v' + S.model.versions.length : '')
     if (!p && ['#try', '#workshop'].includes(location.hash)) queueMicrotask(() => switchMode(1))
   } catch (e) { tell(e.message, S.model ? 4200 : 0) }
-  finally { S.busy = false; S.side.inert = false }
+  finally { S.busy = false; S.side.inert = false; pollStatus() }
 }
 
 async function reloadModel() {
@@ -279,7 +280,7 @@ async function reloadModel() {
   try {
     const r = await fetch('reload', { method: 'POST' })
     const data = await r.json(); if (!r.ok) throw Error(data.error)
-    S.model = data; S.draft = null; setStale(false); draw()
+    S.model = data; S.draft = null; setStale(false); draw(); pollStatus()
     tell(data.schemaReset ? 'Reloaded model.py · parameters reset to new defaults' : 'Reloaded model.py · v' + S.model.versions.length)
   } catch (e) { tell(e.message, 5500) }
   finally { S.busy = false; S.side.inert = false }
@@ -291,6 +292,7 @@ async function pollStatus() {
     const r = await fetch('status'); if (!r.ok) return
     const st = await r.json()
     setStale(st.modelChanged, true)
+    paintLab(st.lab)
   } catch {}
 }
 
@@ -364,6 +366,7 @@ function bars() {
   }
   liveBar()
   paintChecks()
+  paintLab()
 }
 
 function openTool(k) {
@@ -496,6 +499,7 @@ function panel() {
   if (S.tool === 'parts') parts()
   if (S.tool === 'edit') dimensions()
   if (S.tool === 'checks') checksPanel()
+  if (S.tool === 'lab') labPanel()
   if (S.tool === 'pcb') pcbPanel()
   if (S.tool === 'views') {
     S.side.innerHTML = '<div class="row"><div class="grow"><h3>Views</h3><button class="menu" id="home">Home <kbd class="push">4</kbd></button><button class="menu" id="fit">Fit <kbd class="push">F</kbd></button>' + toggle('pin', 'Keep cube', S.keep) + '</div><div class="cube">' + cube() + '</div></div><hr><p>Saved views</p>' + S.views.map((v, i) => '<button class="menu" data-restore="' + i + '">View ' + (i + 1) + '</button>').join('') + '<button id="saveview" class="menu">' + icon('plus') + ' Save this view</button>'
@@ -628,7 +632,7 @@ function init() {
   initBuildGroups()
 
   // Register cross-module actions
-  Object.assign(actions, { resetTrial, dismissGuide, frame, fit, refresh, bars, panel, reset, openTool, switchMode, play, select, pop, closePop, thumb, download })
+  Object.assign(actions, { draw, resetTrial, dismissGuide, frame, fit, refresh, bars, panel, reset, openTool, switchMode, play, select, pop, closePop, thumb, download })
 
   new ResizeObserver(syncSize).observe(S.stage)
   new ResizeObserver(frame).observe(S.side)
@@ -675,7 +679,7 @@ function init() {
     if (S.model.hasStudy && !S.study) await S.setupPromise?.catch(() => {})
     if (S.mode === 1 && !isLive() && (!S.model.hasStudy || activeRig())) play()
   })
-  click('share', () => pop('share')); click('checks', openChecks); click('history', () => pop('history')); click('reload', reloadModel)
+  click('share', () => pop('share')); click('checks', openChecks); click('lab', openLab); click('history', () => pop('history')); click('reload', reloadModel)
   click('comment', () => pop('comment')); click('commentsMore', () => pop('notes')); click('ask', () => pop('request', 'low')); click('new', () => pop('new', 'left')); click('rotateHint', play)
 
   // Two-step Escape: first closes drawer/popup/measure; second clears active 3D overlays & swept-pose jump

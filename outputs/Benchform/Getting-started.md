@@ -1,4 +1,4 @@
-# Benchform 0.8.8
+# Benchform 0.9.0
 
 In Claude Code or Codex, try: *"Use Benchform to create an editable two-piece enclosure for a 52 × 28 mm ESP32 carrier PCB, verify clearances and keep-outs, and open the studio."* Your agent writes local plain-text CAD (`model.py`), optional PCB (`pcb/carrier.tsx`), and `rig.json` files while the browser studio edits dimensions, inspects 2D/3D boards, runs GeoSpec and swept-pose checks, previews 3D print slicing, and exports STEP/3MF/STL/Gerbers.
 
@@ -69,9 +69,23 @@ Use the four-corner button beside Share to enter full screen. Press `Esc` to clo
 - **Editor** opens the assembly. Drag to orbit, scroll to zoom, and right-drag to pan. Choose the cube for Home, Fit, and saved camera views.
 - **Parts (`P`)** inspects sizes, isolates parts, and adjusts joints. **Edit by hand** updates numeric dimensions in mm and appends a revision snapshot (`v1`, `v2`, …). When `model.py`, `rig.json`, or `.benchform/pcb-facts.json` changes on disk, the **Reload** button highlights so you can re-evaluate live without restarting the server.
 - **Checks (`C`)** in the header shows exact OCCT B-Rep GeoSpec status (`Passed`, `N issues`, or amber warnings for stale PCB facts). Select an issue to highlight parts, jump to a swept-joint clash pose, toggle persistent 3D overlays (thin-wall pins, keep-out boxes), or copy a ready-to-paste fix prompt for your coding agent. Each joint is checked through its whole range. Several joints moving together are only checked along the simulated motion and at the ends of their ranges.
+- **Lab** appears in the header when the project has a goal. See [The lab](#the-lab-improve-a-design-while-you-are-away).
 - **PCB (`B`)** appears automatically on projects with PCB facts or `rig.json` board definitions. View the ECAD-agnostic 2D mechanical outline + mounting holes + keep-outs, toggle the compiled `pcb.svg` copper view, open the **Expand 2D** zoomable modal, or toggle the 3D `pcb.glb` board mesh inside the enclosure (auto X-raying housing shells and hiding placeholder `pcb_board` blocks).
 - **Try it** opens a 3D workbench with multi-joint FK sliders (`°` for hinges, `mm` for slides), MuJoCo dynamics playback, and optional local `motion.bin` pose replays. Add `--workshop` to launch directly into Try it.
 - **Build it** starts from the printer, material, layer height and infill in `rig.json`. It offers **Print bed** (textured PEI plate, printer profiles including custom `print.bedMm`, print time and filament, and layer-by-layer printing simulation), **Assembly** (step-by-step animated seating), and **Parts** (Print / Buy / Reference explorer). Export STEP, 3MF, per-part STLs, or the full build ZIP. With OrcaSlicer installed, print time and filament come from a real slice with its own presets for your printer. Without it they are a rough estimate, which can be several times too low. The line under the numbers says which one you see.
+
+## The lab: improve a design while you are away
+
+Try: *"Use the Benchform lab to make this enclosure lighter overnight. The lid must hold a 30 N push."*
+
+1. Your agent writes down the goal: what to improve, the limits, which sizes may change, and the budget. Open **Lab** in the studio, check it, and choose **Approve this goal**. Nothing but your current design is measured before that. A changed goal, `rig.json` or model needs a new approval.
+2. The lab measures designs in the background, a few at a time and at low priority. You can close the chat and the studio. After a restart of the computer it continues when you open the studio or your agent again. It does not start by itself with the computer.
+3. The **Lab** panel shows a short report: the best design, what changed, what was rejected and why, and what needs you.
+4. **Use design** makes the best design a new version of yours. The old one stays in the version history. Benchform never does this by itself, and it never starts a printer.
+
+The lab asks the computer to stay awake while it works (on a Mac only on mains power). Closing a laptop still puts it to sleep. **Stop the lab** ends all studies and withdraws your approval. Set `BENCHFORM_LAB_WORKERS` to choose how many designs run at once.
+
+The strength check compares designs: it assumes solid plastic and a slow push. Print and test a part before you rely on it.
 
 ## CLI Flags
 
@@ -86,7 +100,7 @@ Use the four-corner button beside Share to enter full screen. Press `Esc` to clo
 
 ## Developer Notes
 
-The modular Studio frontend lives in `assets/src/{state,joints,pcb,checks,workshop,printer,a1,main}.js` and bundles to `assets/studio.js` via `npm run build` (`npm run watch` for live rebuilds). Run `npm run check` and `npm run test:ui` from the Benchform workspace root to execute the full backend, GeoSpec, PCB, MCP, packaging, and Playwright verification suites. Retain `THREE-LICENSE.txt`.
+The modular Studio frontend lives in `assets/src/{state,joints,pcb,checks,lab,workshop,printer,a1,main}.js` and bundles to `assets/studio.js` via `npm run build` (`npm run watch` for live rebuilds). Run `npm run check` and `npm run test:ui` from the Benchform workspace root to execute the full backend, GeoSpec, PCB, MCP, packaging, and Playwright verification suites. Retain `THREE-LICENSE.txt`.
 
 ## Try it on the workbench
 

@@ -31,6 +31,7 @@ LIMIT_EPS_MM = 1e-3  # a dimension exactly at its limit passes
 CONTACT_MM = 1e-4  # parts this close are touching, not separated by a gap
 WALL_SAMPLES = 6000
 WALL_OPPOSED_COS = 0.9
+WALL_MARGIN = 2.0  # walls are measured up to this many times the limit, to show how close they are to it
 MAX_SWEPT_POSES = 25
 SWEEP_STEP_MM = 0.2  # no point of a moving part travels further between two checks
 SWEEP_SKIN_MM = 0.05  # taken off each part there, so parts that only touch do not count as overlapping
@@ -46,11 +47,25 @@ PRINTER_PROFILES: dict[str, dict[str, Any]] = {
     "voron_350": {"id": "voron_350", "name": "Voron 2.4 350", "bed": [350, 350, 350]},
 }
 
+# stiffness, strength and layerStrength in MPa come from solid printed test bars, as published by Bambu Lab (PLA Basic,
+# PETG HF, TPU 95A HF) and Polymaker (PolyLite ABS). layerStrength is what it takes to pull two layers apart.
 MATERIALS: dict[str, dict[str, Any]] = {
-    "pla": {"id": "pla", "name": "PLA", "density": 1.24, "temp": "210C/60C", "speed": 1.0},
-    "petg": {"id": "petg", "name": "PETG", "density": 1.27, "temp": "245C/75C", "speed": 0.82},
-    "abs": {"id": "abs", "name": "ABS", "density": 1.04, "temp": "260C/100C", "speed": 0.88},
-    "tpu": {"id": "tpu", "name": "TPU", "density": 1.21, "temp": "225C/45C", "speed": 0.55},
+    "pla": {
+        "id": "pla", "name": "PLA", "density": 1.24, "temp": "210C/60C", "speed": 1.0,
+        "stiffness": 2700, "strength": 39, "layerStrength": 35,
+    },
+    "petg": {
+        "id": "petg", "name": "PETG", "density": 1.27, "temp": "245C/75C", "speed": 0.82,
+        "stiffness": 1900, "strength": 34, "layerStrength": 23,
+    },
+    "abs": {
+        "id": "abs", "name": "ABS", "density": 1.04, "temp": "260C/100C", "speed": 0.88,
+        "stiffness": 2200, "strength": 33, "layerStrength": 28,
+    },
+    "tpu": {
+        "id": "tpu", "name": "TPU", "density": 1.21, "temp": "225C/45C", "speed": 0.55,
+        "stiffness": 10, "strength": 27, "layerStrength": 22,
+    },
 }
 
 DEFAULT_RIG: dict[str, Any] = {
@@ -91,6 +106,7 @@ DEFAULT_RIG: dict[str, Any] = {
         "components": [],
         "bom": [],
     },
+    "loads": [],
     "bindings": [],
 }
 
@@ -854,7 +870,7 @@ def analyze_printability(
     min_wall_mm: float = 0.8,
     max_overhang_pct: float = 35.0,
 ) -> dict[str, Any]:
-    """Compute overhang area percentage, mean thickness, and the thinnest wall below the limit."""
+    """Compute overhang area percentage, mean thickness, and the thinnest wall up to twice the limit."""
     printed = print_mesh(part, mesh)
     areas = printed.area_faces
     total_area = float(areas.sum()) or 1.0
@@ -878,13 +894,14 @@ def analyze_printability(
             f"{part['name']}: overhang drops from {overhang_pct}% to {suggestion[1]}% when printed at rotation "
             f"{suggestion[0]}. Set print_rotation = {{{part['id']!r}: {suggestion[0]}}} in model.py."
         )
-    thin: tuple[float, list[float]] | None = None
+    thinnest: tuple[float, list[float]] | None = None
     wall_error: str | None = None
     try:
-        thin = find_thin_wall(shape, mesh, min_wall_mm)
+        thinnest = find_thin_wall(shape, mesh, WALL_MARGIN * min_wall_mm)
     except Exception as exc:
         wall_error = f"{type(exc).__name__}: {exc}"
         warnings.append(f"Wall thickness could not be checked ({wall_error}).")
+    thin = thinnest if thinnest and thinnest[0] < min_wall_mm - LIMIT_EPS_MM else None
     if thin:
         warnings.append(f"Wall is {thin[0]:.3f} mm near {thin[1]}, below the {min_wall_mm} mm minimum.")
 
@@ -895,6 +912,7 @@ def analyze_printability(
         "volumeMm3": round(vol, 2),
         "surfaceAreaMm2": round(total_area, 2),
         "meanThicknessMm": mean_wall,
+        "wallMm": round(thinnest[0], 3) if thinnest else None,
         "wallOk": thin is None and wall_error is None,
         "thinnestWallMm": round(thin[0], 3) if thin else None,
         "thinnestWallAt": thin[1] if thin else None,
@@ -1119,6 +1137,9 @@ def run_geospec(
             "clearanceViolations": clearance_violations,
             "keepOutViolations": keep_out_violations,
             "wallViolations": wall_violations,
+            # None: nothing within 1.5 mm, or no wall below twice the limit
+            "smallestGapMm": min((c["distanceMm"] for c in clearances if c["status"] in ("ok", "tight")), default=None),
+            "thinnestWallMm": min((p["wallMm"] for p in printability if p["wallMm"] is not None), default=None),
             "errorCount": len(errors),
             "overhangWarnings": overhang_warnings,
             "boundsOk": bounds_ok,
@@ -1127,6 +1148,8 @@ def run_geospec(
         "warnings": warnings,
         "interferenceChecked": bool(gs.get("checkInterference", True)),
         "ignoredPairs": sorted(list(pair) for pair in ignore_pairs),
+        # Strength takes longer and has a check of its own
+        "loadsNotChecked": [str(load.get("name")) for load in rig_data.get("loads") or [] if isinstance(load, dict)],
         "pcbFactsPresent": bool(rig_data.get("_pcbFactsPresent")),
         "pcbFactsStale": bool(rig_data.get("_pcbFactsStale")),
         "pcbFactsWarning": rig_data.get("_pcbFactsWarning"),

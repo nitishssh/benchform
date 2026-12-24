@@ -36,12 +36,22 @@ REQUIRED_FILES = [
     "plugins/benchform/skills/benchform/scripts/reachy_live.py",
     "plugins/benchform/skills/benchform/assets/src/reachy.js",
     "plugins/benchform/skills/benchform/assets/studio.js",
+    "plugins/benchform/skills/benchform/assets/src/lab.js",
+    "plugins/benchform/skills/benchform/scripts/experiments.py",
     "plugins/benchform/skills/benchform/scripts/geospec.py",
+    "plugins/benchform/skills/benchform/scripts/goal.py",
+    "plugins/benchform/skills/benchform/scripts/lab.py",
+    "plugins/benchform/skills/benchform/scripts/loads.py",
+    "plugins/benchform/skills/benchform/scripts/measure.py",
     "plugins/benchform/skills/benchform/scripts/mcp_server.py",
     "plugins/benchform/skills/benchform/scripts/mcp_worker.py",
     "plugins/benchform/skills/benchform/scripts/pcb_bridge.py",
     "plugins/benchform/skills/benchform/scripts/pcb_worker.mjs",
+    "plugins/benchform/skills/benchform/scripts/search.py",
+    "plugins/benchform/skills/benchform/scripts/strength.py",
+    "plugins/benchform/skills/benchform/scripts/studies.py",
     "plugins/benchform/skills/benchform/scripts/studio.py",
+    "plugins/benchform/skills/benchform/scripts/worker_loop.py",
 ]
 
 IGNORE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", "node_modules", ".benchform", ".venv", "evals"}
