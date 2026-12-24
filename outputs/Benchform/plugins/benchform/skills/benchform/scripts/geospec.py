@@ -73,7 +73,7 @@ DEFAULT_RIG: dict[str, Any] = {
         "minWallMm": 0.8,
         "maxOverhangPct": 35.0,
         "ignorePairs": [],
-        "maxBoundsMm": [256.0, 256.0, 256.0],
+        "maxBoundsMm": None,  # the printer's bed
     },
     "pcb": {
         "entry": None,

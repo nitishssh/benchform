@@ -263,6 +263,28 @@ class SliceTests(unittest.TestCase):
                 with self.subTest(infill_pct=bad_inf), self.assertRaises(ValueError):
                     gs.slice_plate_analysis(*ev, studio.pack_plate, infill_pct=bad_inf)
 
+    # Regression: ISSUE-004 — the size check used a fixed 256 mm cube whatever printer was chosen
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_size_limit_follows_the_printer_bed(self) -> None:
+        for size, print_rig, limit, fits in (
+            (200, {"printer": "bambu_a1_mini"}, None, False),
+            (200, {}, None, True),
+            (300, {}, None, False),
+            (300, {"printer": "voron_350"}, None, True),
+            (100, {"bedMm": [90, 90, 90]}, None, False),
+            (100, {}, [90, 90, 90], False),
+            (300, {}, [400, 400, 400], True),
+        ):
+            with self.subTest(size=size, rig=print_rig, limit=limit):
+                overrides = {"print": print_rig, "geospec": {"maxBoundsMm": limit} if limit else {}}
+                rig = gs._deep_merge(gs.DEFAULT_RIG, overrides)
+                report = gs.run_geospec(*evaluate(box(size, 10, 10)), rig=rig)
+                self.assertEqual((report["summary"]["boundsOk"], report["passed"]), (fits, fits))
+        # A printer chosen for one check (the --printer flag, or a tool's printer argument) counts too.
+        _profile, bed = gs.resolve_bed_dims(gs.DEFAULT_RIG, printer="bambu_a1_mini")
+        report = gs.run_geospec(*evaluate(box(200, 10, 10)), rig=gs.DEFAULT_RIG, bed=bed)
+        self.assertFalse(report["passed"])
     def test_custom_bed_dims_override_from_rig(self) -> None:
         rig = gs._deep_merge(gs.DEFAULT_RIG, {"print": {"bedMm": [120.0, 120.0, 120.0]}})
         with mock.patch.object(gs, "find_orcaslicer_cli", return_value=None):
