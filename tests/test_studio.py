@@ -111,6 +111,14 @@ class BenchformBackendTests(unittest.TestCase):
                 studio.evaluate(self.session.module, params)
             self.assertIn(message, str(caught.exception))
             self.assertNotIn("revision", str(caught.exception))
+    # Regression: ISSUE-009 — a build(p) that returned no parts passed every check
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_a_model_without_parts_is_rejected(self) -> None:
+        for built in ([], None):
+            module = SimpleNamespace(title="Empty", params={}, steps=[], build=lambda p: built)
+            with self.subTest(built), self.assertRaisesRegex(ValueError, "returned no parts"):
+                studio.evaluate(module, {})
     def test_export_bundle_geometry_and_caching(self) -> None:
         with mock.patch.object(studio, "package", wraps=studio.package) as spy:
             bundle1 = self.session.get_bundle()

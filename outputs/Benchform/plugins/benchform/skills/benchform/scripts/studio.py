@@ -472,7 +472,10 @@ def evaluate(m: SimpleNamespace, p: dict[str, Any]) -> tuple[dict[str, Any], dic
     shapes: dict[str, Any] = {}
     meshes: dict[str, Any] = {}
 
-    for key, name, shape, color, role in m.build(p):
+    built = list(m.build(p) or [])
+    if not built:
+        raise ValueError("build(p) returned no parts, so there is nothing to show or check.")
+    for key, name, shape, color, role in built:
         if not PART_KEY_RE.fullmatch(key):
             raise ValueError(
                 f"Invalid part key {key!r}: must start with a lowercase letter and contain only a-z, 0-9, _, -."
