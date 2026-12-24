@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import gzip
 import io
@@ -1348,7 +1349,9 @@ def main() -> None:
         print(json.dumps(report, indent=2, allow_nan=False))
         raise SystemExit(0 if report.get("passed") else 1)
 
-    session = ModelSession(args.project, demo=args.demo)
+    # model.py may print, and callers read the report or the URL from stdout.
+    with contextlib.redirect_stdout(sys.stderr):
+        session = ModelSession(args.project, demo=args.demo)
     if session.schema_reset:
         print(
             "Saved dimensions in revisions.json no longer fit model.py; using model.py's defaults. "
@@ -1356,8 +1359,9 @@ def main() -> None:
             file=sys.stderr,
         )
     if args.geospec:
-        report = session.geospec_payload()
-        if args.printer:
+        if not args.printer:
+            report = session.geospec_payload()
+        else:
             scene, shapes, meshes = session.ensure_result()
             _profile, bed = gs.resolve_bed_dims(session.rig, printer=args.printer)
             report = gs.run_geospec(scene, shapes, meshes, rig=session.effective_rig(scene), bed=bed)

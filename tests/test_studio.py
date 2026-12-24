@@ -480,6 +480,23 @@ class BenchformBackendTests(unittest.TestCase):
         self.assertEqual(res.stdout, "", "no URL may be printed")
         self.assertIn(f"Port {first.server_port} is already in use", res.stderr)
         self.assertNotIn("Traceback", res.stderr)
+    # Regression: ISSUE-010 — print() in model.py corrupted the JSON that --geospec writes to stdout
+    # Found by /qa on 2026-12-24
+    # Report: .gstack/qa-reports/qa-report-benchform-2026-12-24.md
+    def test_cli_geospec_prints_only_json(self) -> None:
+        model = self.project_dir / "model.py"
+        source = model.read_text(encoding="utf8").replace("def build(p):\n", 'def build(p):\n    print("building")\n')
+        model.write_text('print("loading")\n' + source, encoding="utf8")
+        for extra in ([], ["--printer", "bambu_a1_mini"]):
+            with self.subTest(extra):
+                proc = subprocess.run(
+                    [sys.executable, str(STUDIO_PATH), str(self.project_dir), "--geospec", *extra],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout)["bedMm"][0], 180 if extra else 256)
+                self.assertIn("loading", proc.stderr)
+                self.assertEqual(proc.stderr.count("building"), 1)
     def test_cli_export_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "cli_demo"
