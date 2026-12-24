@@ -4,7 +4,7 @@ Seven realistic requests, graded with `claude plugin eval`. They need Claude Cod
 
 | Case | Checks that Claude |
 |---|---|
-| `enclosure-from-scratch` | designs a two-piece enclosure and really runs the geometry check |
+| `enclosure-from-scratch` | designs a two-piece enclosure, really runs the geometry check, and leaves no part lying a worse way up than the check suggests |
 | `fix-overlap` | finds why a lid doesn't fit, sets the right clearance and re-checks it |
 | `ready-to-print-no` | says "not ready" for a gap that is too tight, and changes nothing |
 | `print-estimate` | gets filament and time from `slice_plate` and calls them estimates |
