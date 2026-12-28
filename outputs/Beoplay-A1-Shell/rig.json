@@ -1,0 +1,4 @@
+{
+  "print": {"printer": "bambu_a1", "material": "petg", "layerHeightMm": 0.2, "infillPct": 25},
+  "geospec": {"minClearanceMm": 0.2, "minWallMm": 1.2}
+}
