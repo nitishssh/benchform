@@ -6,16 +6,13 @@ part "Top half's D tongue (keep clear)" {
 
   use shell = part("shell.part")
   // why: this is a piece of the original top half that reaches down here. It is only for checking the fit, and is not to be made.
-  // rough: scaled from two photos of the top half, so sizes may be 1 to 2 mm out.
-  // The hollow D tongue, with its centre post, that drops into the shell's D pocket.
+  // The male D that drops into the shell's D pocket: 13.7 mm long, 7.5 mm wide and 5.2 mm high, as measured. The strap runs under it.
+  // rough: its rounded face is drawn flat.
   let tip = shell.height - shell.tongue_l
   frame tongue_at = place(origin: [shell.d_r * shell.strap_c[0], shell.d_r * shell.strap_c[1], 0], z: [0, 0, 1], x: [shell.strap_c[0], shell.strap_c[1], 0])
   sketch tongue_plan on tongue_at {
-    d_shape = circle(r: shell.tongue_r) - rect(20 mm, 20 mm, center: [10.1 mm, 0])
-    room = circle(r: shell.tongue_r - 1.4 mm) - rect(20 mm, 20 mm, center: [8.7 mm, 0])
-    post = circle(d: 3 mm, center: [-1.3 mm, 0])
-    edge = circle(r: shell.rim_d / 2 - shell.wall - 0.5 mm, center: [-shell.d_r, 0])
-    outline = (d_shape - room + post) & edge
+    round_back = circle(r: shell.tongue_r) + rect(3 mm, 2 * shell.tongue_r, center: [1.5 mm, 0])
+    outline = round_back & circle(r: shell.rim_d / 2 - shell.wall - 0.5 mm, center: [-shell.d_r, 0])
   }
   tongue = extrude(tongue_plan, shell.tongue_l + 3 mm, from: tip)
   frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

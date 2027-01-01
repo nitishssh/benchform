@@ -17,5 +17,8 @@ part "Microphone foam seat (cut from bought foam)" {
   seat = extrude(seat_plan, 4 mm)
   sketch wall_section on xz { inside = polygon([[0, 0], [inner_r(0 mm), 0], [inner_r(h), h], [0, h]]) }
   wall_fit = cut(wall_section, axis: y, outside: true)
+  // Snip the top flat, to clear the ledge under the sealing ridge.
+  sketch flat_plan on xy(mid_z + 3 mm) { above = circle(r: 80 mm) }
+  top_flat = cut(flat_plan, from: -5 mm, depth: 5 mm)
   frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
 }

@@ -8,15 +8,15 @@ An unofficial, home-made replacement for a broken lower shell. Not made or appro
 
 ## What is here
 
-- `3d-builds/shell/`: the current design, made with Claude 3D Builds. `main.asm.txt` is the whole assembly and `shell.part.txt` is the shell.
+- `3d-builds/shell/`: the current design, made with Claude 3D Builds. `main.asm.txt` is the whole assembly and `shell.part.txt` is the shell and `outer_cup.part.txt` is the soft TPU skin with the buttons.
 - `3d-builds/dummy-battery/`: a plastic block the size of the battery (68 x 38 x 18.8 mm) for fit checks.
 - `3d-builds/leak-test-lid/`: a lid for finding air leaks in the empty shell, and the leak estimate (`leak.py`).
 - `cad/` and `rig.json`: the first draft, kept for history. Don't print it.
 
-## Checked so far (estimates, no physical tests)
+## Checked so far (on the computer only, no physical tests)
 
-- No parts overlap, and every shell wall is at least 1.5 mm.
-- Strap load estimates in PLA: 2.81, 2.91 and 2.20 against a target of 2. A poor print could still break.
+- The whole design builds and no parts overlap.
+- The saved strap load results are in the `strap_*.stress.txt` files. They are estimates for PLA, and a poor print could still break.
 
 ## Still open
 
@@ -24,5 +24,7 @@ An unofficial, home-made replacement for a broken lower shell. Not made or appro
 - The battery wires may be pinched: the channel is about 4 mm wide and the real sleeve looks 8 to 10 mm.
 - An earlier PLA shape failed a 75 cm drop estimate, and the new shape has not been tested.
 - The battery's lean and its foam support are not confirmed.
+- The shell's wall check is set to 0.8 mm, and the outer cup is TPU about 0.8 mm thick. That is thinner than a V-0 rating at 1.5 mm covers.
+- The shell carries no printed warning, so label every PLA print "PLA TEST, NO BATTERY".
 - A version for the real battery needs a plastic rated UL 94 V-0 at the wall thickness used, such as natural ULTEM 9085 (listed at 1.5 mm).
 - The gas vent must never be sealed.

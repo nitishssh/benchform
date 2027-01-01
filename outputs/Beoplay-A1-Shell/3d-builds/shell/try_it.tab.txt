@@ -9,9 +9,9 @@
  "design": {
   "hollow": [
    "shell",
+   "outer_cup",
    "board",
-   "gasket",
-   "skin"
+   "gasket"
   ],
   "loose": [
    "battery_cover",

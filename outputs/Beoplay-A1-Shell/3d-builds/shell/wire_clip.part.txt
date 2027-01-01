@@ -27,7 +27,7 @@ part "Wire clip (test fit)" {
   sketch cap_plan on xy(top - clip_t) { round_gap = circle(d: 12.1 mm, center: [10.8 mm, -46.9 mm]) }
   cap_gap = cut(cap_plan, from: -5 mm, depth: 10 mm)
   // Clears the shell's wall behind the post.
-  sketch wall_plan on xy(top - clip_t) { round_edge = circle(r: 63.5 mm) }
+  sketch wall_plan on xy(top - clip_t) { round_edge = circle(r: 63 mm) }
   wall_gap = cut(wall_plan, from: -5 mm, depth: 10 mm, outside: true)
   // Clears the power button's frame, so the clip has only one full hook. The glue and the top half's post keep it down.
   let turn_f = shell.button_angles[5]

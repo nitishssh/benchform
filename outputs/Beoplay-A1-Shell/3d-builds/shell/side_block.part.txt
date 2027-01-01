@@ -28,7 +28,7 @@ part "Motherboard: USB-C and audio jack block" {
   sketch usb_plan on front { outline = rect(9 mm, 3.2 mm, center: [-shell.port_y, 0], corner: 1.5 mm) }
   usb_socket = extrude(usb_plan, 4 mm, down: true)
   frame jack_front = place(origin: [-(front_r + nose - 0.4 mm - jack_back), 0, mid], z: [-1, 0, 0], x: [0, -1, 0])
-  sketch jack_plan on jack_front { outline = rect(6.8 mm, 5 mm, center: [-shell.jack_y, 0], corner: 0.8 mm) }
+  sketch jack_plan on jack_front { outline = rect(6.8 mm, 5 mm, center: [-shell.jack_y, shell.port_drop - shell.jack_drop], corner: 0.8 mm) }
   jack_socket = extrude(jack_plan, 4 mm, down: true)
   color usb_socket.sides "#c9ccd0"
   color jack_socket.sides "#c9ccd0"

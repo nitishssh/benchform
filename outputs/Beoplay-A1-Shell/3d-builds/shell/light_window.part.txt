@@ -23,9 +23,12 @@ part "Light window (draft)" {
   sketch wall_section on xz { inside = polygon([[0, 0], [inner_r(0 mm), 0], [inner_r(h), h], [0, h]]) }
   wall_fit = cut(wall_section, axis: y, outside: true)
 
-  // The clear rod carries the light to the outside, and ends just under the silicone band, so the band must be clear or thin white.
+  // The clear rod carries the light to the outside, and ends just inside the wall's face.
+  // A flat on the flange's top, to clear the ledge under the sealing ridge.
+  sketch flat_plan on xy(mid_z + 1.9 mm) { above = circle(r: 80 mm) }
+  flange_flat = cut(flat_plan, from: -5 mm, depth: 5 mm)
   sketch rod_plan on yz(back) { outline = circle(d: shell.window_d, center: [0, mid_z]) }
-  light_rod = extrude(rod_plan, r - 0.59 mm * shell.window_drop / (h - 6.88 mm) - shell.skin_t - 0.1 mm - back)
+  light_rod = extrude(rod_plan, r - 0.59 mm * shell.window_drop / (h - 6.88 mm) - 0.1 mm - back)
 
   frame print_bed = place(flange_disc.start, at: [0, mid_z])
   frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])

@@ -21,7 +21,8 @@ part "Circuit board (traced from photo)" {
 
   // Screw holes, read from the photos a second time and not copied from the shell.
   // rough: the last two are on arms under the battery's ends. Their shape is a guess from one dim photo.
-  screw_holes = hole(board.top, at: [[-21 mm, 51.6 mm], [-34.2 mm, -41.1 mm], [45.6 mm, 33.6 mm], [49 mm, -24.5 mm]], d: 2.6 mm)
+  // rough: moved to the places seen in the photo of the board in the printed shell. The real holes look about 5 mm wide.
+  screw_holes = hole(board.top, at: [[-22.9 mm, 52.6 mm], [-35.5 mm, -42.5 mm], [46.7 mm, 34.2 mm], [50.7 mm, -26.1 mm]], d: 2.6 mm)
 
   // rough: flat chips and the radio module, heights guessed.
   sketch chips_plan on board.top {

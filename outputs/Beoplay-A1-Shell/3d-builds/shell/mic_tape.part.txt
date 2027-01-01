@@ -1,0 +1,15 @@
+partdown 3
+part "Tape over the microphone hole (bought)" {
+  material "PVC electrical tape" (density: 1350 kg/m3)
+  color "#3a3d42"
+  made by cut then glue
+
+  // why: no microphone was found in the speaker, so this hole would only let air hiss out. If a real microphone turns up behind it, use a thin acoustic membrane here instead and seal the microphone into its foam seat.
+  use shell = part("shell.part")
+  param disc_d = 4.2 mm in 3..4.3 mm "Tape disc, just under the recess's 4.4 mm"
+  param tape_t = 0.15 mm in 0.1..0.2 mm "Tape thickness"
+  let floor_r = shell.rim_d / 2 - shell.wall - 0.05 mm
+  sketch disc_plan on yz(floor_r - 0.02 mm - tape_t) { disc = circle(d: disc_d, center: [0, shell.height - shell.mic_drop]) }
+  tape = extrude(disc_plan, tape_t)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

@@ -7,7 +7,7 @@ part "Board screw (original, silver)" {
   // rough: the head is scaled from photo 1 and looks like a six-lobe (Torx) one. The user measured the thread, length and head height.
   param head_d = 5.7 mm in 4..7 mm "Head diameter (from photo, check)"
   param head_h = 2 mm in 1..2.6 mm "Head height (measured)"
-  param length = 6 mm in 4..6.4 mm "Length that suits these posts (measured one is 7.5 mm, too long)"
+  param length = 5 mm in 4..5.4 mm "Length that suits these posts (measured one is 7.5 mm, too long)"
   // How far the head stands above the plastic, which is the thickness of what the screw holds down.
   let grip = 1.6 mm
   // why: the thread is drawn at its core, so it just fills the pilot hole. The real thread is wider and cuts into the plastic.

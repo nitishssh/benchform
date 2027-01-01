@@ -12,6 +12,8 @@ part "Lower shell (PLA fit test, no battery)" {
   // why: height, underside and side curve follow a 3D model of the speaker's outside, scaled to a 133 mm rim.
   // rough: that model is an artist's, so check these three on the old shell. All other heights are guesses.
   param height = 19.6 mm in 17..30 mm "Shell height (inside depth measured, floor thickness guessed)"
+  // why: the user measured the old shell at 20.8 mm in all. The inside depth was measured before and stays, so the rest is floor, below z = 0.
+  param total_h = 20.8 mm in 19.6..22 mm "Outside height with the TPU skin (measured)"
   param flat_d = 104.8 mm in 96..112 mm "Flat underside width (from 3D model, check)"
   param wall = 2.4 mm in 2.4..2.8 mm "Wall thickness (guess)"
   param post_d = 5.6 mm in 4.6..8 mm "Screw post diameter (from photo)"
@@ -22,21 +24,23 @@ part "Lower shell (PLA fit test, no battery)" {
   param strap_h = 12.3 mm in 10..15 mm "Holder posts by the strap, above floor (measured)"
   // why: the user's notes give a 2.5 mm thread for the small screws, which suits the old posts' holes of about 2 mm in the photo.
   param board_bore = 2.1 mm in 1.1..2.3 mm "Hole for the small screws (2.5 mm thread, measured)"
-  param button_w = 8 mm in 7..8.4 mm "Button opening width (guess)"
-  param button_h = 3.8 mm in 3.4..4 mm "Button opening height (guess)"
-  param button_drop = 8.2 mm in 4..10 mm "Button centre below rim (from board height, check)"
+  param button_drop = 8.2 mm in 4..10 mm "Button centre below rim (from photos of the test cage)"
   param lip_w = 1.6 mm in 1.55..1.65 mm "Rim lip beside the gasket (guess)"
+  param ridge_h = 2 mm in 1.2..2.4 mm "Sealing ridge height above the ledge"
+  param ridge_w = 1.3 mm in 0.8..1.5 mm "Sealing ridge width, for the channel in the rim"
   param step_h = 1 mm in 0.6..1 mm "Gasket step depth (guess)"
+  // why: the top half's rim measures 129.2 mm across with a 3.1 mm wall, so its inner edge is at 123 mm. This stops 0.5 mm short of that, to leave the board room to drop in.
+  param ledge_d = 124 mm in 123.6..127 mm "Wide ledge inside diameter (from measured top half)"
   // why: the user's caliper photos show both sockets in the black block on the board, side by side and facing the same way, with 5.2 mm between them.
   // rough: how far round the edge they sit is scaled from photos, to about 1 mm each way.
   param port_y = -3.7 mm in -6..-1.5 mm "Charging port position along the edge (from photos, check)"
-  param socket_gap = 13.2 mm in 12.6..15 mm "Charging port centre to jack centre (from photos, check)"
-  // rough: the photos put the sockets' middle about 0.5 mm above the board's top face, give or take 1 mm.
-  param port_drop = 9.4 mm in 5.8..10 mm "Charging port centre below rim (from board height, check)"
+  param socket_gap = 13.5 mm in 12.6..15 mm "Charging port centre to jack centre (from photos, check)"
+  // why: measured from photos of the real board resting in the printed test cage, allowing for how far the loose board had slid. Good to about 0.3 mm, so both openings are a little bigger than the sockets need.
+  param port_drop = 8.7 mm in 5.8..10 mm "Charging port centre below rim (from photos of the test cage)"
   param port_w = 12.8 mm in 10..13.4 mm "Port opening width, for the cable's grip"
-  param port_h = 5.4 mm in 4.5..6.4 mm "Port opening height, for the cable's grip"
-  param jack_drop = 9.4 mm in 6.5..10 mm "Audio jack centre below rim (from board height, check)"
-  param jack_w = 6.5 mm in 6.5..8 mm "Jack opening, for the plug's moulded body"
+  param port_h = 6 mm in 4.5..6.4 mm "Port opening height, for the cable's grip"
+  param jack_drop = 8.4 mm in 6.5..10 mm "Audio jack centre below rim (from photos of the test cage)"
+  param jack_w = 7 mm in 6.5..8 mm "Jack opening, for the plug's moulded body"
   // why: the user measured the pack.
   // rough: photo 3 shows the old shell's groove for one cell and two ribs under the other, so the pack leans. The lean is estimated from two photos.
   param pack_t = 18.8 mm in 17..20 mm "Battery thickness (measured)"
@@ -46,10 +50,10 @@ part "Lower shell (PLA fit test, no battery)" {
   // why: the user measured 27.5 mm between the old shell's posts, for both pairs, and 27 mm between the holder's own holes. The posts follow the shell.
   param holder_pitch = 27.5 mm in 25..30 mm "Battery holder screws beside the board (measured)"
   param strap_pitch = 27.5 mm in 27..31 mm "Battery holder screws beside the strap (measured)"
-  param tongue_l = 6 mm in 4..6.2 mm "Top half's D tongue below rim (from photo, check)"
-  // why: the user wants no gaps in the outside, so a bought silicone band covers the wall. This is its step.
-  param skin_t = 0.5 mm in 0.4..0.6 mm "Outer silicone band thickness (bought)"
-  param strap_angle = 4.4 deg in 2..7 deg "Carrying strap angle (from photo)"
+  param tongue_l = 5.2 mm in 4..5.6 mm "Top half's male D, how far down it reaches (measured)"
+  param pocket_depth = 9.8 mm in 9.4..10.4 mm "D pocket, rim to its floor (measured)"
+  param strap_hole = 5.7 mm in 5..6 mm "Strap holes, across (measured)"
+  param strap_angle = 2.4 deg in 0..7 deg "Carrying strap angle (from photo of the driver half)"
   // rough: the user said 4 mm, not whether round or flat. The holes take a 4 mm round cord, or a flat strap up to 4 mm wide.
   param strap_d = 4 mm in 3..4 mm "Carrying strap thickness"
   // rough: no microphone was found in the photo or the 3D model. This spot is near a small unlabelled plug that could be its lead.
@@ -64,43 +68,92 @@ part "Lower shell (PLA fit test, no battery)" {
   let k = rim_d / 133 mm * photo_scale
   // why: the user measured depths from a 1.8 mm ruler on the old rim: 19 to the floor, 6.7 and 10.6 to the holder's posts and 14 to the board's.
   // rough: the places come from a straight-on photo of an empty shell, scaled with the distances and heights that the user measured. They agree to about 1 mm.
-  let posts = [[-35.6 mm * k, 48.4 mm * k], [7.9 mm * k, 59.7 mm * k], [-30.6 mm * k, -52.5 mm * k], [15.1 mm * k, -58.8 mm * k], [56.87 mm * k + 0.0911 * strap_pitch / 2, 4.08 mm * k - 0.9958 * strap_pitch / 2], [56.87 mm * k - 0.0911 * strap_pitch / 2, 4.08 mm * k + 0.9958 * strap_pitch / 2]]
+  // why: a printed gauge showed that the first four were about 3% too far apart. They had been scaled to the 133 mm rim, but the driver half's rim measures 129.2 mm.
+  // rough: the first four are now scaled to 129.2 mm and evened out with a photo of the driver half, to about 0.5 mm. The fifth is read from that photo, to about 1 mm. Try the second gauge before printing the shell.
+  let pair = [-0.0419 * strap_pitch, 0.9991 * strap_pitch]
+  let posts = [[-34.9 mm, 47.4 mm], [7.8 mm, 57.9 mm], [-29.7 mm, -51 mm], [14.9 mm, -57.4 mm], [56.2 mm, -12.2 mm], [56.2 mm + pair[0], -12.2 mm + pair[1]]]
   // The last two posts, either side of the strap, are hidden under the battery in photo 1 and were read from photo 3.
   // why: both carry the battery holder's other two ears. The top half has a boss over the fifth only, so that screw goes through boss, ear and post. The sixth takes a small holder screw.
   // why: the board has four screw holes. Two are in plain sight, and two are on arms that reach under the ends of the leaning battery.
   // rough: the arms' holes show in photo 7 and the two low posts under them in photo 3. The two photos agree to about 3 mm, so check these two places first. The one by the vent is set as far from the cell as the vent hole allows.
   let holder_a = [19.14 mm * k - 0.0355 * holder_pitch / 2, 4.44 mm * k + 0.9994 * holder_pitch / 2]
   let holder_b = [19.14 mm * k + 0.0355 * holder_pitch / 2, 4.44 mm * k - 0.9994 * holder_pitch / 2]
-  // why: the user measured 93.6 mm between the first two board holes and 58.2 mm between the last two, and these match.
-  let boards = [[-21 mm * k, 51.6 mm * k], [-34.2 mm * k, -41.1 mm * k], holder_a, holder_b, [45.6 mm * k, 33.6 mm * k], [49 mm * k, -24.5 mm * k]]
+  // why: in a photo of the real board in the printed shell, its holes sat 1 to 2.5 mm further out than the posts. So the first two are now 95.9 mm apart and the last two 60.4 mm.
+  // rough: worked out from that one photo, to about 1 mm. The user's earlier 93.6 and 58.2 mm were perhaps taken between the holes' inner edges. Measure the bare board, then correct these.
+  let boards = [[-22.9 mm * k, 52.6 mm * k], [-35.5 mm * k, -42.5 mm * k], holder_a, holder_b, [46.7 mm * k, 34.2 mm * k], [50.7 mm * k, -26.1 mm * k]]
   let rests = [boards[0], boards[1], boards[4], boards[5]]
   // why: phone, Bluetooth and connect on one side, then volume up, volume down and power on the other. The user's photo of the bare board shows all six switches.
-  let button_angles = [92 deg, 70.8 deg, 50.4 deg, -42.8 deg, -64.9 deg, -85.3 deg]
+  let button_angles = [92.6 deg, 71.8 deg, 51.1 deg, -43.6 deg, -64.5 deg, -85.5 deg]
   // The old shell's light window, read from the photo.
   let window_angle = 101 deg
 
   let r = rim_d / 2
   let flat_r = flat_d / 2
   // The side rises in a shallow sweep, turns up at a tight corner, then leans out slightly to the rim.
-  let sweep_end = [r - 2.54 mm, 4.42 mm]
-  let sweep_mid = [flat_r + 0.7 * (r - 2.54 mm - flat_r), 2.41 mm]
-  let corner_mid = [r - 1.16 mm, 5.65 mm]
-  let corner_end = [r - 0.59 mm, 6.88 mm]
+  let under = total_h - height
+  let sweep_end = [r - 2.54 mm, 4.42 mm - under]
+  let sweep_mid = [flat_r + 0.7 * (r - 2.54 mm - flat_r), 2.41 mm - under]
+  let corner_mid = [r - 1.16 mm - 0.0464 * under, 5.65 mm - under]
+  let corner_end = [r - 0.59 mm - 0.0464 * under, 6.88 mm - under]
   let outer_r = formula(z, is: r - 0.59 mm * (height - z) / (height - 6.88 mm))
 
   // The outside of the bowl, from the flat underside to the rim.
   sketch bowl_section on xz {
-    half = path([0, 0], line([flat_r, 0]), arc(sweep_end, through: sweep_mid), arc(corner_end, through: corner_mid), line([r, height]), line([0, height]))
+    half = path([0, -under], line([flat_r, -under]), arc(sweep_end, through: sweep_mid), arc(corner_end, through: corner_mid), line([r, height]), line([0, height]))
   }
   bowl = revolve(bowl_section, axis: y)
 
   // The hollow for the board, battery and driver.
   hollow = shell(open: bowl.top, wall: wall)
+  // Fills the floor back up to the inside depth that the user measured.
+  sketch fill_plan on xy(-under) { disc = circle(r: 62.5 mm) }
+  floor_fill = extrude(fill_plan, wall + under)
 
   // A small ledge inside the rim, sloped underneath so that it prints without supports.
   // why: ULTEM 9085 has its flame rating at 1.5 mm, so the lip is thicker, and this keeps the gasket as wide as before.
   sketch ledge_section on xz { ledge = polygon([[r - wall + 0.5 mm, 16.6 mm], [r - wall - 0.4 mm, 17.6 mm], [r - wall - 0.4 mm, height], [r - wall + 0.5 mm, height]]) }
   rim_ledge = revolve(ledge_section, axis: y)
+
+  // Wider stretches of that ledge, under the inside of the top half's wall.
+  // why: they leave gaps for the six housing and holder posts, the strap's pocket, the battery holder, the port block, the light window, the microphone, and the first three switches, which reach further out than this ledge.
+  let ledge_r = ledge_d / 2
+  let ledge_wall = r - wall + 0.5 mm
+  let ledge_low = height - step_h - 1.5 mm
+  let from_b = 56 deg
+  let to_b = 65.5 deg
+  frame wide_b_at = place(origin: [0, 0, 0], z: [sin(to_b), -cos(to_b), 0], x: [cos(to_b), sin(to_b), 0])
+  sketch wide_b_section on wide_b_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_b = revolve(wide_b_section, axis: y, angle: to_b - from_b)
+  let from_c = 106 deg
+  let to_c = 121 deg
+  frame wide_c_at = place(origin: [0, 0, 0], z: [sin(to_c), -cos(to_c), 0], x: [cos(to_c), sin(to_c), 0])
+  sketch wide_c_section on wide_c_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_c = revolve(wide_c_section, axis: y, angle: to_c - from_c)
+  let from_d = 131.5 deg
+  let to_d = 152 deg
+  frame wide_d_at = place(origin: [0, 0, 0], z: [sin(to_d), -cos(to_d), 0], x: [cos(to_d), sin(to_d), 0])
+  sketch wide_d_section on wide_d_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_d = revolve(wide_d_section, axis: y, angle: to_d - from_d)
+  let from_e = 204 deg
+  let to_e = 234.5 deg
+  frame wide_e_at = place(origin: [0, 0, 0], z: [sin(to_e), -cos(to_e), 0], x: [cos(to_e), sin(to_e), 0])
+  sketch wide_e_section on wide_e_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_e = revolve(wide_e_section, axis: y, angle: to_e - from_e)
+  let from_f = 245 deg
+  let to_f = 278.8 deg
+  frame wide_f_at = place(origin: [0, 0, 0], z: [sin(to_f), -cos(to_f), 0], x: [cos(to_f), sin(to_f), 0])
+  sketch wide_f_section on wide_f_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_f = revolve(wide_f_section, axis: y, angle: to_f - from_f)
+  let from_g = 289.5 deg
+  let to_g = 323.5 deg
+  frame wide_g_at = place(origin: [0, 0, 0], z: [sin(to_g), -cos(to_g), 0], x: [cos(to_g), sin(to_g), 0])
+  sketch wide_g_section on wide_g_at { ledge = polygon([[ledge_wall, ledge_low - (ledge_wall - ledge_r)], [ledge_r, ledge_low], [ledge_r, height], [ledge_wall, height]]) }
+  wide_g = revolve(wide_g_section, axis: y, angle: to_g - from_g)
+
+  // A thinner ledge everywhere else, so that the sealing ridge has something to stand on all the way round.
+  let slim_low = height - step_h - 0.9 mm
+  sketch slim_section on xz { ledge = polygon([[ledge_wall, slim_low - (ledge_wall - ledge_r)], [ledge_r, slim_low], [ledge_r, height], [ledge_wall, height]]) }
+  slim_ledge = revolve(slim_section, axis: y)
 
   // Posts for the five screws that hold the two halves together, and a sixth for the battery holder, each tied to the wall by a web.
   let out = formula(p, is: (r - wall / 2 - 1.5 mm) / sqrt(p[0] * p[0] + p[1] * p[1]))
@@ -185,25 +238,52 @@ part "Lower shell (PLA fit test, no battery)" {
   }
   inner_wall = extrude(wall_plan, 7 mm)
 
-  // The solid block round the carrying strap's pocket. It is closed behind, so the strap never reaches the inside.
-  // why: it is back at the original place, seen in photo 3, clear of the battery leads. It is joined to the housing screws on both sides, because alone here it was far too weak.
-  // rough: the original is a half-round pocket with a small post in it. This keeps its place and depth, but has a thick bar for strength in a print.
-  // why: the user asked for the original's D shape. Its open top takes the hollow D tongue on the top half, and a soft D seal on its wall is meant to shut the strap's room off from the driver.
-  let d_r = 63.6 mm
-  let tongue_r = 6.3 mm
-  let pocket_r = tongue_r + 0.4 mm
-  let pocket_z = height - 6.6 mm
+  // A grid of ribs on the inside floor, asked for by the user for strength.
+  // why: it stiffens the wide flat floor, so it bends and buzzes less. It stops short of the battery's groove, so the cell never rests on a rib.
+  // rough: the magnet's end was scaled from photos, to 1 or 2 mm, so the ribs are lower under it.
+  param grid_h = 2 mm in 0.8..2.4 mm "Floor ribs, height"
+  param grid_low = 1.2 mm in 0.6..1.6 mm "Floor ribs under the driver magnet, height"
+  param grid_w = 2 mm in 1.6..2.4 mm "Floor ribs, width"
+  sketch grid_low_plan on xy {
+    along = repeat(rect(130 mm, grid_w), at: [[0, -48 mm], [0, -36 mm], [0, -24 mm], [0, -12 mm], [0, 0], [0, 12 mm], [0, 24 mm], [0, 36 mm], [0, 48 mm]])
+    across = repeat(rect(grid_w, 130 mm), at: [[-48 mm, 0], [-36 mm, 0], [-24 mm, 0], [-12 mm, 0], [0, 0], [12 mm, 0]])
+    area = rect(85 mm, 130 mm, center: [-21 mm, 0]) + rect(60 mm, 20 mm, center: [30 mm, 53 mm]) + rect(60 mm, 20 mm, center: [30 mm, -53 mm])
+    outline = (along + across) & area & circle(r: 61.5 mm)
+  }
+  grid_low_ribs = extrude(grid_low_plan, wall + grid_low)
+  sketch grid_plan on xy {
+    along = repeat(rect(130 mm, grid_w), at: [[0, -48 mm], [0, -36 mm], [0, -24 mm], [0, -12 mm], [0, 0], [0, 12 mm], [0, 24 mm], [0, 36 mm], [0, 48 mm]])
+    across = repeat(rect(grid_w, 130 mm), at: [[-48 mm, 0], [-36 mm, 0], [-24 mm, 0], [-12 mm, 0], [0, 0], [12 mm, 0]])
+    area = rect(85 mm, 130 mm, center: [-21 mm, 0]) + rect(60 mm, 20 mm, center: [30 mm, 53 mm]) + rect(60 mm, 20 mm, center: [30 mm, -53 mm])
+    outline = ((along + across) & area & circle(r: 61.5 mm)) - rect(54 mm, 54 mm, center: [-12 mm, 0])
+  }
+  grid_ribs = extrude(grid_plan, wall + grid_h)
+
+  // The solid block round the D pocket. It is closed behind, so the strap never reaches the inside.
+  // why: it is joined to the housing screws on both sides, because alone here it was far too weak.
+  // why: as in the original, one open D takes both the strap and the top half's male D. The male D fills the top of it, and the strap turns round in the room left under it.
+  // The male D measured 13.7 mm long, 7.5 mm wide and 5.2 mm high, and its pocket 9.8 mm deep.
+  let d_r = 62.95 mm
+  let tongue_r = 6.85 mm
+  // why: the user tried the second gauge on the real top half, and asked for the D to be 2 mm bigger. So the pocket is 16.5 mm long, not 14.5 mm.
+  let pocket_r = tongue_r + 1.4 mm
+  let pocket_z = height - pocket_depth
   let strap_c = [cos(strap_angle), sin(strap_angle)]
   frame strap_floor = place(origin: [d_r * strap_c[0], d_r * strap_c[1], 1 mm], z: [0, 0, 1], x: [strap_c[0], strap_c[1], 0])
-  sketch anchor_plan on strap_floor { outline = circle(r: 8.8 mm) - rect(12 mm, 20 mm, center: [7.4 mm, 0]) }
+  sketch anchor_plan on strap_floor { outline = circle(r: pocket_r + 1.8 mm) - rect(12 mm, 26 mm, center: [7.4 mm, 0]) }
   strap_anchor = extrude(anchor_plan, height - step_h - 1 mm)
-  // why: the strap's path is as deep as it is high, so this lower block reaches further in than the D above it, to keep a closed back.
-  let strap_w = strap_d + 1 mm
-  let bar_w = 7 mm
-  let bar_back = 61.4 mm
-  let path_back = bar_back - strap_w
-  sketch strap_block_plan on strap_floor { outline = rect(63.4 mm - path_back + 2.2 mm, 22 mm, center: [(63.4 mm + path_back - 2.2 mm) / 2 - d_r, 0], corner: 2 mm) }
-  strap_block = extrude(strap_block_plan, pocket_z - 1 mm)
+  let strap_w = strap_hole
+  // rough: the gap between the two holes was read from a photo.
+  let bar_w = 5 mm
+  let bar_back = 58.4 mm
+  // The strap's room reaches this much further back than the male D's part above it.
+  let room_back = 0.6 mm
+  let block_back = d_r - pocket_r - room_back - 2.1 mm
+  sketch strap_block_plan on strap_floor { outline = rect(63.4 mm - block_back, 2 * pocket_r + 7.5 mm, center: [(63.4 mm + block_back) / 2 - d_r, 0], corner: 2 mm) }
+  strap_block = extrude(strap_block_plan, height - 7.6 mm)
+  // A slim curved wall above the block, round the back of the strap's room. It keeps clear of the battery holder.
+  sketch collar_plan on strap_floor { outline = (circle(r: pocket_r + 1.8 mm, center: [-room_back, 0]) + rect(3.4 mm, 2 * pocket_r + 6.5 mm, center: [-0.3 mm, 0], corner: 1 mm)) - rect(12 mm, 26 mm, center: [7.4 mm, 0]) }
+  strap_collar = extrude(collar_plan, height - 5 mm)
 
   // Joins that block to the posts beside it, so a yank goes straight to two screws.
   sketch tie_plan on xy {
@@ -213,60 +293,51 @@ part "Lower shell (PLA fit test, no battery)" {
   }
   strap_ties = extrude(tie_plan, wall + strap_h)
 
-  // A thicker patch of floor round the gas vent.
-  let vent_angle = 28.5 deg
-  let vent_r = 58.2 mm
-  let vent_tilt = 20.5 deg
-  frame vent_place = place(origin: [vent_r * cos(vent_angle), vent_r * sin(vent_angle), 1.45 mm], z: [sin(vent_tilt) * cos(vent_angle), sin(vent_tilt) * sin(vent_angle), -cos(vent_tilt)], x: [-sin(vent_angle), cos(vent_angle), 0])
-  sketch vent_pad_plan on vent_place { disc = circle(d: 13 mm) }
-  vent_pad = extrude(vent_pad_plan, 4.7 mm, down: true)
-
-  // Flat-faced pads behind the buttons, standing on the floor so that they print without supports. The rubber sheets seal on them.
-  let seat_r = 62.75 mm
-  sketch pads_plan on xy {
-    pad_a = rect(3 mm, 14.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[0]), (seat_r + 1.1 mm) * sin(button_angles[0])], turn: button_angles[0])
-    pad_b = rect(3 mm, 15.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[1]), (seat_r + 1.1 mm) * sin(button_angles[1])], turn: button_angles[1])
-    pad_c = rect(3 mm, 15.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[2]), (seat_r + 1.1 mm) * sin(button_angles[2])], turn: button_angles[2])
-    pad_d = rect(3 mm, 14.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[3]), (seat_r + 1.1 mm) * sin(button_angles[3])], turn: button_angles[3])
-    pad_e = rect(3 mm, 14.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[4]), (seat_r + 1.1 mm) * sin(button_angles[4])], turn: button_angles[4])
-    pad_f = rect(3 mm, 14.8 mm, center: [(seat_r + 1.1 mm) * cos(button_angles[5]), (seat_r + 1.1 mm) * sin(button_angles[5])], turn: button_angles[5])
-    outline = pad_a + pad_b + pad_c + pad_d + pad_e + pad_f
-  }
-  button_pads = extrude(pads_plan, height - step_h)
-
-  // Raised words on the floor, which show before the board goes in and through its middle opening after that.
-  // why: PLA softens at about 55 to 60 C and burns, so a PLA print must never hold the real battery.
-  sketch words_plan on xy(wall) {
-    line_a = text("TEST FIT", height: 8.4 mm, stroke: 1.6 mm, at: [-14 mm, 17 mm], align: center)
-    line_b = text("ONLY", height: 8.4 mm, stroke: 1.6 mm, at: [-14 mm, 5.5 mm], align: center)
-    line_c = text("NO", height: 8.4 mm, stroke: 1.6 mm, at: [-14 mm, -9 mm], align: center)
-    line_d = text("BATTERY", height: 8.4 mm, stroke: 1.6 mm, at: [-14 mm, -20.5 mm], align: center)
-    outline = line_a + line_b + line_c + line_d
-  }
-  words = extrude(words_plan, 0.6 mm)
+  // why: the user asked for no lettering anywhere. PLA softens at about 55 to 60 C and burns, so a PLA print must still never hold the real battery.
 
   // Trims the posts' feet to the outside curve.
   trim = cut(bowl_section, axis: y, outside: true)
 
-  // The speaker maker's name on the underside, as the user asked, for their own speaker.
-  // rough: this is plain lettering, not a copy of the maker's exact logo drawing.
-  frame under_side = place(origin: [0, 0, 0], z: [0, 0, -1], x: [1, 0, 0])
-  sketch maker_plan on under_side {
-    mark = text("B & O", height: 22 mm, font: sans, at: [0, -11 mm], align: center)
-    outline = mark
+  // The room for the TPU cup that is glued on outside: 0.8 mm of TPU and 0.1 mm of glue.
+  // why: the outside keeps its size. The PLA stays full thickness at the rim, round the strap and round the gas vent.
+  let cup_room = 0.9 mm
+  let cup_top = 17.2 mm
+  let body_r = formula(z, is: r - cup_room - 0.59 mm * (height - z) / (height - 6.88 mm))
+  let low_r = body_r(7.6 mm)
+  sketch cup_low_section on xz {
+    room = path([0, -3 mm], line([0, cup_room - under]), line([flat_r - 0.065 * cup_room, cup_room - under]), arc([sweep_end[0] - 0.519 * cup_room, sweep_end[1] + 0.855 * cup_room], through: [sweep_mid[0] - 0.435 * cup_room, sweep_mid[1] + 0.901 * cup_room]), arc([corner_end[0] - 0.985 * cup_room, corner_end[1] + 0.152 * cup_room], through: [corner_mid[0] - 0.822 * cup_room, corner_mid[1] + 0.57 * cup_room]), line([body_r(7.6 mm), 7.6 mm]), line([body_r(7.6 mm) + 3 mm, 10.6 mm]), line([r + 3 mm, -3 mm]))
   }
-  maker_mark = cut(maker_plan, depth: 0.4 mm)
+  cup_low = cut(cup_low_section, axis: y)
+  // Above that, all the way round but for the strap.
+  let island = 13 deg
+  let island_at = strap_angle - island
+  frame cup_side = place(origin: [0, 0, 0], z: [sin(island_at), -cos(island_at), 0], x: [cos(island_at), sin(island_at), 0])
+  sketch cup_high_section on cup_side { room = polygon([[body_r(7.4 mm), 7.4 mm], [r + 3 mm, 7.4 mm], [r + 3 mm, cup_top + 3 mm + r - body_r(cup_top)], [body_r(cup_top), cup_top]]) }
+  cup_high = cut(cup_high_section, axis: y, angle: 360 deg - 2 * island)
+
+  // A thicker patch of floor round the gas vent.
+  let vent_angle = 28.5 deg
+  let vent_r = 58.2 mm
+  let vent_tilt = 20.5 deg
+  frame vent_place = place(origin: [vent_r * cos(vent_angle), vent_r * sin(vent_angle), 1.45 mm - under], z: [sin(vent_tilt) * cos(vent_angle), sin(vent_tilt) * sin(vent_angle), -cos(vent_tilt)], x: [-sin(vent_angle), cos(vent_angle), 0])
+  sketch vent_pad_plan on vent_place { disc = circle(d: 13 mm) }
+  vent_pad = extrude(vent_pad_plan, 4.7 mm, down: true)
+
+  vent_trim = cut(bowl_section, axis: y, outside: true)
+  // why: the floor lies flat on the print bed, so nothing may stand below it. The cup's own thickness makes up the rest round the vent.
+  sketch flat_plan on xy(cup_room - under) { room = circle(r: r + 3 mm) }
+  flat_floor = cut(flat_plan, depth: 3 mm)
 
   // Pilot holes stop where a full wall is still left under them.
   sketch post_holes_plan on xy(height - post_drop) { holes = repeat(circle(d: post_bore), at: [posts[0], posts[1], posts[2], posts[3]]) }
-  post_holes = cut(post_holes_plan, depth: min(8 mm, height - post_drop - sweep_end[1] - wall))
+  post_holes = cut(post_holes_plan, depth: min(8 mm, height - post_drop - sweep_end[1] - under - wall))
   sketch shared_hole_plan on xy(wall + strap_h) { round_hole = circle(d: post_bore, center: posts[4]) }
-  shared_hole = cut(shared_hole_plan, depth: wall + strap_h - sweep_end[1] - wall)
+  shared_hole = cut(shared_hole_plan, depth: wall + strap_h - sweep_end[1] - under - wall)
   sketch holder_hole_plan on xy(wall + strap_h) { round_hole = circle(d: board_bore, center: posts[5]) }
   holder_hole = cut(holder_hole_plan, depth: 6.3 mm)
   sketch board_holes_plan on xy(wall + board_z) { holes = repeat(circle(d: board_bore), at: rests) }
-  // why: these posts are short, and the bowl curves up under them, so the holes stop at 4.5 mm. The longest screw that fits is 6.1 mm under its head, so 6 mm screws suit.
-  board_holes = cut(board_holes_plan, depth: 4.5 mm)
+  // why: these posts are short, and the bowl curves up under them, so the holes stop at 3.8 mm, which leaves 1.5 mm of shell below. The longest screw that fits is 5.4 mm under its head, so 5 mm screws suit, or 6 mm ones with a washer about 0.8 mm thick.
+  board_holes = cut(board_holes_plan, depth: 3.8 mm)
   sketch inner_holes_plan on xy(wall + inner_z) { holes = repeat(circle(d: board_bore), at: [holder_a, holder_b]) }
   inner_holes = cut(inner_holes_plan, depth: 6.3 mm)
 
@@ -278,98 +349,54 @@ part "Lower shell (PLA fit test, no battery)" {
   frame button_d = place(origin: [r * cos(button_angles[3]), r * sin(button_angles[3]), height - button_drop], z: [cos(button_angles[3]), sin(button_angles[3]), 0], x: [-sin(button_angles[3]), cos(button_angles[3]), 0])
   frame button_e = place(origin: [r * cos(button_angles[4]), r * sin(button_angles[4]), height - button_drop], z: [cos(button_angles[4]), sin(button_angles[4]), 0], x: [-sin(button_angles[4]), cos(button_angles[4]), 0])
   frame button_f = place(origin: [r * cos(button_angles[5]), r * sin(button_angles[5]), height - button_drop], z: [cos(button_angles[5]), sin(button_angles[5]), 0], x: [-sin(button_angles[5]), cos(button_angles[5]), 0])
-  // why: behind each opening is room for the button's ends, which keep it from falling out. One end is longer, so it goes in one way only.
-  // Inside that is a step for the rubber sheet and its frame. The key at its foot sets which way round the frame goes.
-  sketch open_a on button_a { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  first_button = cut(open_a, depth: r - 62 mm)
-  sketch room_a on button_a { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  first_room = cut(room_a, from: r - seat_r - 1 mm, depth: 3 mm)
-  // why: this step is shorter than the other two, so that it leaves a full wall round the case screw beside it.
-  sketch step_a on button_a {
-    frame_room = rect(14.8 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  first_step = cut(step_a, from: r - seat_r, depth: 1.6 mm)
-  sketch open_b on button_b { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  second_button = cut(open_b, depth: r - 62 mm)
-  sketch room_b on button_b { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  second_room = cut(room_b, from: r - seat_r - 1 mm, depth: 3 mm)
-  sketch step_b on button_b {
-    frame_room = rect(17 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  second_step = cut(step_b, from: r - seat_r, depth: 2 mm)
-  sketch open_c on button_c { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  third_button = cut(open_c, depth: r - 62 mm)
-  sketch room_c on button_c { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  third_room = cut(room_c, from: r - seat_r - 1 mm, depth: 3 mm)
-  sketch step_c on button_c {
-    frame_room = rect(17 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  third_step = cut(step_c, from: r - seat_r, depth: 2 mm)
-  // The volume and power buttons. Their steps are the shorter kind, to clear the case screw between two of them.
-  sketch open_d on button_d { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  fourth_button = cut(open_d, depth: r - 62 mm)
-  sketch room_d on button_d { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  fourth_room = cut(room_d, from: r - seat_r - 1 mm, depth: 3 mm)
-  sketch step_d on button_d {
-    frame_room = rect(14.8 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  fourth_step = cut(step_d, from: r - seat_r, depth: 1.6 mm)
-  sketch open_e on button_e { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  fifth_button = cut(open_e, depth: r - 62 mm)
-  sketch room_e on button_e { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  fifth_room = cut(room_e, from: r - seat_r - 1 mm, depth: 3 mm)
-  sketch step_e on button_e {
-    frame_room = rect(14.8 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  fifth_step = cut(step_e, from: r - seat_r, depth: 1.6 mm)
-  sketch open_f on button_f { outline = rect(button_w, button_h, corner: 0.6 mm) }
-  sixth_button = cut(open_f, depth: r - 62 mm)
-  sketch room_f on button_f { outline = rect(10 mm, 5.8 mm, center: [0.3 mm, 0], corner: 0.6 mm) }
-  sixth_room = cut(room_f, from: r - seat_r - 1 mm, depth: 3 mm)
-  sketch step_f on button_f {
-    frame_room = rect(14.8 mm, 10.7 mm, center: [0, 0.25 mm])
-    key = rect(2.3 mm, 1.2 mm, center: [3 mm, -5.23 mm])
-    outline = frame_room + key
-  }
-  sixth_step = cut(step_f, from: r - seat_r, depth: 1.6 mm)
+  // A round opening behind each button, like the old shell's. The button itself is part of the TPU cup, which closes the opening.
+  // why: the user's photo of the old inner shell shows round holes with the soft skin glued over them.
+  // rough: 9 mm is scaled from that photo, to about 1 mm.
+  let win_d = 9 mm
+  let win_z = height - button_drop
+  sketch a_hole_plan on button_a { round_hole = circle(d: win_d) }
+  a_hole = cut(a_hole_plan, depth: 5 mm)
+  sketch b_hole_plan on button_b { round_hole = circle(d: win_d) }
+  b_hole = cut(b_hole_plan, depth: 5 mm)
+  sketch c_hole_plan on button_c { round_hole = circle(d: win_d) }
+  c_hole = cut(c_hole_plan, depth: 5 mm)
+  sketch d_hole_plan on button_d { round_hole = circle(d: win_d) }
+  d_hole = cut(d_hole_plan, depth: 5 mm)
+  sketch e_hole_plan on button_e { round_hole = circle(d: win_d) }
+  e_hole = cut(e_hole_plan, depth: 5 mm)
+  sketch f_hole_plan on button_f { round_hole = circle(d: win_d) }
+  f_hole = cut(f_hole_plan, depth: 5 mm)
 
   // The light window's hole. Its clear plug is glued in from inside, with 0.2 mm all round for glue.
   frame window_place = place(origin: [r * cos(window_angle), r * sin(window_angle), height - window_drop], z: [cos(window_angle), sin(window_angle), 0], x: [-sin(window_angle), cos(window_angle), 0])
   sketch window_plan on window_place { round_hole = circle(d: window_d + 0.4 mm) }
   light_window = cut(window_plan, depth: wall + 0.6 mm)
 
-  // The carrying strap's pocket: two square holes, with a bar left between them for the strap to loop round. They sit under the D pocket.
-  // why: the way through is 1 mm bigger than the strap all along, so a round cord has 0.5 mm free on every side.
-  let strap_z = pocket_z - 1.7 mm - strap_w / 2
+  // The strap's two round holes. They open straight into the D pocket, just above its floor.
+  let strap_z = pocket_z + 0.1 mm + strap_w / 2
   frame strap_place = place(origin: [r * strap_c[0], r * strap_c[1], strap_z], z: [strap_c[0], strap_c[1], 0], x: [-strap_c[1], strap_c[0], 0])
-  sketch loops_plan on strap_place {
-    one_side = rect(strap_w, strap_w, center: [(bar_w + strap_w) / 2, 0], corner: 1.45 mm)
-    other_side = rect(strap_w, strap_w, center: [-(bar_w + strap_w) / 2, 0], corner: 1.45 mm)
+  sketch loops_plan on strap_place { outline = repeat(circle(d: strap_w), at: [[(bar_w + strap_w) / 2, 0], [-(bar_w + strap_w) / 2, 0]]) }
+
+  // The D pocket, open at the top. The male D drops into this upper part.
+  frame pocket_top = place(origin: [d_r * strap_c[0], d_r * strap_c[1], height], z: [0, 0, 1], x: [strap_c[0], strap_c[1], 0])
+  sketch pocket_plan on pocket_top {
+    round_back = circle(r: pocket_r) + rect(3 mm, 2 * pocket_r, center: [1.5 mm, 0])
+    outline = round_back & circle(r: r - wall - 0.1 mm, center: [-d_r, 0])
   }
-  strap_loops = cut(loops_plan, depth: r - path_back)
-  sketch behind_plan on strap_place { outline = rect(bar_w + 2 * strap_w, strap_w, corner: 1.6 mm) }
-  behind_bar = cut(behind_plan, from: r - bar_back, depth: strap_w)
-
-  // The open D that the top half's tongue drops into. Its floor closes the strap's slots off from above.
-  sketch pocket_plan on xy(height) { outline = circle(r: pocket_r, center: [d_r * strap_c[0], d_r * strap_c[1]]) & circle(r: r - wall - 0.1 mm) }
-  tongue_pocket = cut(pocket_plan, depth: height - pocket_z)
-
-  // Rounds the bar's roots, where a yank would start a crack.
-  bar_roots = fillet(edges(behind_bar.start, behind_bar.walls, concave), 1.2 mm)
-  // Rounds the back of the pocket, where an upward yank pulls the layers apart.
-  back_roots = fillet(edges(behind_bar.floor, behind_bar.walls), 1.1 mm)
-  // Rounds the bar's back edges, so the strap bends round it and doesn't chafe.
-  bar_edges = fillet(edges(strap_loops.walls, behind_bar.start, convex), 1.4 mm)
+  tongue_pocket = cut(pocket_plan, depth: tongue_l + 0.3 mm)
+  // Below it, the strap goes in one hole, round a rounded bar, and out of the other.
+  // why: the bar stands out from the wall between the holes, because the wall alone would be too weak in a print.
+  frame room_top = place(origin: [d_r * strap_c[0], d_r * strap_c[1], height - tongue_l - 0.3 mm], z: [0, 0, 1], x: [strap_c[0], strap_c[1], 0])
+  sketch strap_room_plan on room_top {
+    round_back = circle(r: pocket_r) + circle(r: pocket_r, center: [-room_back, 0]) + rect(3 mm, 2 * pocket_r, center: [1.5 mm, 0])
+    bar = slot(from: [bar_back + bar_w / 2 - d_r, 0], to: [6 mm, 0], width: bar_w)
+    outline = (round_back & circle(r: r - wall - 0.1 mm, center: [-d_r, 0])) - bar
+  }
+  strap_room = cut(strap_room_plan, depth: pocket_depth - tongue_l - 0.3 mm)
+  // Rounds the bar's foot, where a yank would start a crack.
+  room_roots = fillet(edges(strap_room.floor, strap_room.walls), 2.2 mm)
+  bar_top_root = fillet(edges(tongue_pocket.floor, tongue_pocket.walls, concave), 0.5 mm)
+  strap_loops = cut(loops_plan, depth: r - 62 mm)
 
   // The openings for the charging port and audio jack, wide enough for each cable's moulded grip.
   // why: both sockets face straight out from the board's straight side, so both openings are cut that way and not toward the middle.
@@ -384,13 +411,6 @@ part "Lower shell (PLA fit test, no battery)" {
   sketch jack_room_plan on jack_place { outline = rect(7 mm, 5.2 mm, corner: 0.8 mm) }
   jack_room = cut(jack_room_plan, from: r - 62.6 mm, depth: 2.15 mm)
 
-  // One flap in the band covers the port and the jack. Under its free end is a shallow dip for a fingernail.
-  let flap_y = (port_y + jack_y) / 2
-  let flap_half = socket_gap / 2 + port_w / 2 + 2.5 mm
-  let nail_angle = 180 deg + asin((flap_half + 1.4 mm - flap_y) / r)
-  frame nail_place = place(origin: [r * cos(nail_angle), r * sin(nail_angle), height - port_drop], z: [cos(nail_angle), sin(nail_angle), 0], x: [-sin(nail_angle), cos(nail_angle), 0])
-  sketch nail_plan on nail_place { outline = rect(4 mm, 5 mm, corner: 1 mm) }
-  nail_dip = cut(nail_plan, depth: skin_t + 0.6 mm)
 
   // why: a failing battery gives off gas, so the sealed shell needs a way out. It is underneath, where the curve lifts the edge off the table, about where the old shell has a slotted disc.
   // rough: that disc's purpose isn't known. The bought patch must have a stated low release pressure.
@@ -410,14 +430,8 @@ part "Lower shell (PLA fit test, no battery)" {
   }
   vent_slots = cut(vent_slots_plan, from: 3.15 mm, depth: 3.4 mm)
 
-  // The step all round the side that the silicone band sits in, level with the wall.
-  let skin_low = 6.9 mm
-  let skin_high = 17 mm
-  sketch skin_section on xz { step = polygon([[outer_r(skin_low) - skin_t, skin_low], [r + 2 mm, skin_low], [r + 2 mm, skin_high], [outer_r(skin_high) - skin_t, skin_high]]) }
-  skin_step = cut(skin_section, axis: y)
-
   // Rounds the two holes' mouths, where the strap rubs. The lower lip is too close to the curved corner to round, so sand it smooth.
-  strap_mouths = fillet(edges(strap_loops.walls, skin_step, convex), 0.6 mm)
+  strap_mouths = fillet(edges(strap_loops.walls, bowl, convex), 0.6 mm)
 
   // The microphone's sound hole, with a recess inside for a thin acoustic membrane.
   frame mic_place = place(origin: [r * cos(mic_angle), r * sin(mic_angle), height - mic_drop], z: [cos(mic_angle), sin(mic_angle), 0], x: [-sin(mic_angle), cos(mic_angle), 0])
@@ -431,15 +445,26 @@ part "Lower shell (PLA fit test, no battery)" {
   sketch step_plan on xy(height) { inside = circle(r: r - lip_w) }
   gasket_step = cut(step_plan, depth: step_h)
 
+  // A ridge that goes up into the channel in the middle of the top half's rim, so air has no straight way out.
+  // why: the user asked for it. A 1.0 mm wide, 1.2 mm tall sample went into the channel and left about 0.5 mm beside it, so the channel is drawn 1.6 mm wide, from 62.1 to 63.7 mm out. This leaves about 0.15 mm on each side.
+  // It stops at the strap's D pocket, where the top half's D comes down and the foam's own loop does the sealing.
+  // rough: it reaches about 1 mm into the channel once the foam is squeezed to 1 mm. The channel's full depth has not been measured.
+  let ridge_r = 62.87 mm
+  sketch ridge_plan on xy(height - step_h - 0.2 mm) { band = circle(r: ridge_r + ridge_w / 2) - circle(r: ridge_r - ridge_w / 2) - circle(r: pocket_r + 1.9 mm, center: [d_r * strap_c[0], d_r * strap_c[1]]) }
+  seal_ridge = extrude(ridge_plan, ridge_h + 0.2 mm)
+  // Room for the motherboard's socket block under the new ledge.
+  sketch block_room_plan on xy(height + 4 mm) { outline = circle(r: 62.5 mm) & rect(30 mm, 40 mm, center: [-59 mm, -1.5 mm]) }
+  block_room = cut(block_room_plan, depth: 9 mm)
+
   // Soft roots, so the board supports are less likely to snap off. Webs do that for the housing posts.
-  inner_roots = fillet(edges(inner_posts, hollow, concave), 0.8 mm)
+  inner_roots = fillet(edges(inner_posts, floor_fill, concave), 0.8 mm)
 
   // Takes the sharp edge off the rim, and leads the screws into their holes.
   rim_edge = fillet(edges(near: [r, 0, height]), 0.3 mm)
   screw_leads = chamfer(edges(post_holes.walls, housing_posts.end), 0.3 mm)
   board_leads = chamfer(edges(board_holes.walls, board_posts.end), 0.4 mm)
 
-  frame print_bed = place(bowl.bottom, at: [0, 0])
+  frame print_bed = place(origin: [0, 0, cup_room - under], z: [0, 0, -1], x: [1, 0, 0])
   // Where each board screw and battery holder screw goes in.
   frame screw_a = place(origin: [boards[0][0], boards[0][1], wall + board_z], z: [0, 0, 1], x: [1, 0, 0])
   frame screw_b = place(origin: [boards[1][0], boards[1][1], wall + board_z], z: [0, 0, 1], x: [1, 0, 0])
@@ -449,20 +474,14 @@ part "Lower shell (PLA fit test, no battery)" {
   frame holder_screw_b = place(origin: [boards[3][0], boards[3][1], wall + inner_z], z: [0, 0, 1], x: [1, 0, 0])
   frame holder_screw_c = place(origin: [posts[5][0], posts[5][1], wall + strap_h], z: [0, 0, 1], x: [1, 0, 0])
   frame shared_screw = place(origin: [posts[4][0], posts[4][1], wall + strap_h], z: [0, 0, 1], x: [1, 0, 0])
-  // Where the button caps and the window plug sit, each turned to its own opening.
-  frame cap_a = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[0]), sin(button_angles[0]), 0])
-  frame cap_b = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[1]), sin(button_angles[1]), 0])
-  frame cap_c = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[2]), sin(button_angles[2]), 0])
-  frame cap_d = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[3]), sin(button_angles[3]), 0])
-  frame cap_e = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[4]), sin(button_angles[4]), 0])
-  frame cap_f = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(button_angles[5]), sin(button_angles[5]), 0])
+  // Where the window plug sits, turned to its own opening.
   frame window_seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(window_angle), sin(window_angle), 0])
   frame gasket_seat = place(origin: [0, 0, height - step_h], z: [0, 0, 1], x: [1, 0, 0])
   frame mic_seat = place(origin: [0, 0, 0], z: [0, 0, 1], x: [cos(mic_angle), sin(mic_angle), 0])
-  frame patch_seat = place(origin: [(vent_r - 0.9 mm * sin(vent_tilt)) * cos(vent_angle), (vent_r - 0.9 mm * sin(vent_tilt)) * sin(vent_angle), 1.45 mm + 0.9 mm * cos(vent_tilt)], z: [sin(vent_tilt) * cos(vent_angle), sin(vent_tilt) * sin(vent_angle), -cos(vent_tilt)], x: [-sin(vent_angle), cos(vent_angle), 0])
+  frame patch_seat = place(origin: [(vent_r - 0.9 mm * sin(vent_tilt)) * cos(vent_angle), (vent_r - 0.9 mm * sin(vent_tilt)) * sin(vent_angle), 1.45 mm - under + 0.9 mm * cos(vent_tilt)], z: [sin(vent_tilt) * cos(vent_angle), sin(vent_tilt) * sin(vent_angle), -cos(vent_tilt)], x: [-sin(vent_angle), cos(vent_angle), 0])
   frame pack_seat = place(origin: [pack_x, pack_y, 0], z: [0, 0, 1], x: [cos(pack_turn), sin(pack_turn), 0])
   frame tongue_seat = place(origin: [d_r * strap_c[0], d_r * strap_c[1], 0], z: [0, 0, 1], x: [strap_c[0], strap_c[1], 0])
   frame base = place(origin: [0, 0, 0], z: [0, 0, 1])
-  // why: ULTEM 9085 is listed as UL 94 V-0 at 1.5 mm, so no wall may be thinner.
-  check min_wall >= 1.5 mm
+  // why: any flame rating at 1.5 mm covers the PLA-side wall only, not the TPU cup, which burns.
+  check min_wall >= 0.8 mm
 }

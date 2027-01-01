@@ -1,0 +1,94 @@
+partdown 3
+part "Outer cup with buttons (TPU)" {
+  material "TPU 95A"
+  color "#2b2e33"
+  // why: one soft skin over the whole PLA shell, with the six buttons in it. It is glued on from below, so the glue round each window seals the air in.
+  made by print(walls: 2, infill: 100, supports: true)
+
+  use shell = part("shell.part")
+  param cup_t = 0.8 mm in 0.7..0.85 mm "Cup thickness"
+  // why: one printed line thick. Twice as thick would be about eight times harder to press.
+  param hinge_t = 0.42 mm in 0.4..0.6 mm "Soft skin round each button"
+  param proud = 0.6 mm in 0.3..1 mm "How far the buttons stand out"
+
+  let r = shell.rim_d / 2
+  let h = shell.height
+  let flat_r = shell.flat_d / 2
+  let sweep_end = [r - 2.54 mm, 4.42 mm - shell.under]
+  let sweep_mid = [flat_r + 0.7 * (r - 2.54 mm - flat_r), 2.41 mm - shell.under]
+  let corner_mid = [r - 1.16 mm - 0.0464 * shell.under, 5.65 mm - shell.under]
+  let corner_end = [r - 0.59 mm - 0.0464 * shell.under, 6.88 mm - shell.under]
+  let out_r = formula(z, is: r - 0.59 mm * (h - z) / (h - 6.88 mm))
+  let top = shell.cup_top - 0.1 mm
+  sketch cup_section on xz {
+    skin = path([0, -shell.under], line([flat_r, -shell.under]), arc(sweep_end, through: sweep_mid), arc(corner_end, through: corner_mid), line([out_r(top + cup_t), top + cup_t]), line([out_r(top) - cup_t, top]), line([corner_end[0] - 0.985 * cup_t, corner_end[1] + 0.152 * cup_t]), arc([sweep_end[0] - 0.519 * cup_t, sweep_end[1] + 0.855 * cup_t], through: [corner_mid[0] - 0.822 * cup_t, corner_mid[1] + 0.57 * cup_t]), arc([flat_r - 0.065 * cup_t, cup_t - shell.under], through: [sweep_mid[0] - 0.435 * cup_t, sweep_mid[1] + 0.901 * cup_t]), line([0, cup_t - shell.under]))
+  }
+  cup = revolve(cup_section, axis: y)
+
+  // Round buttons, like the old speaker's. First a round hole through the cup, then one thin skin right round, which closes all six.
+  param button_d = 4 mm in 3..5 mm "Raised middle of each button (wider is harder to press)"
+  let mid_z = shell.win_z
+  frame a_at = place(origin: [(out_r(mid_z) - cup_t) * cos(92.6 deg), (out_r(mid_z) - cup_t) * sin(92.6 deg), mid_z], z: [cos(92.6 deg), sin(92.6 deg), 0], x: [-sin(92.6 deg), cos(92.6 deg), 0])
+  sketch a_room on a_at { round_hole = circle(d: shell.win_d) }
+  a_open = cut(a_room, from: -3 mm, depth: 6 mm)
+  frame b_at = place(origin: [(out_r(mid_z) - cup_t) * cos(71.8 deg), (out_r(mid_z) - cup_t) * sin(71.8 deg), mid_z], z: [cos(71.8 deg), sin(71.8 deg), 0], x: [-sin(71.8 deg), cos(71.8 deg), 0])
+  sketch b_room on b_at { round_hole = circle(d: shell.win_d) }
+  b_open = cut(b_room, from: -3 mm, depth: 6 mm)
+  frame c_at = place(origin: [(out_r(mid_z) - cup_t) * cos(51.1 deg), (out_r(mid_z) - cup_t) * sin(51.1 deg), mid_z], z: [cos(51.1 deg), sin(51.1 deg), 0], x: [-sin(51.1 deg), cos(51.1 deg), 0])
+  sketch c_room on c_at { round_hole = circle(d: shell.win_d) }
+  c_open = cut(c_room, from: -3 mm, depth: 6 mm)
+  frame d_at = place(origin: [(out_r(mid_z) - cup_t) * cos(-43.6 deg), (out_r(mid_z) - cup_t) * sin(-43.6 deg), mid_z], z: [cos(-43.6 deg), sin(-43.6 deg), 0], x: [-sin(-43.6 deg), cos(-43.6 deg), 0])
+  sketch d_room on d_at { round_hole = circle(d: shell.win_d) }
+  d_open = cut(d_room, from: -3 mm, depth: 6 mm)
+  frame e_at = place(origin: [(out_r(mid_z) - cup_t) * cos(-64.5 deg), (out_r(mid_z) - cup_t) * sin(-64.5 deg), mid_z], z: [cos(-64.5 deg), sin(-64.5 deg), 0], x: [-sin(-64.5 deg), cos(-64.5 deg), 0])
+  sketch e_room on e_at { round_hole = circle(d: shell.win_d) }
+  e_open = cut(e_room, from: -3 mm, depth: 6 mm)
+  frame f_at = place(origin: [(out_r(mid_z) - cup_t) * cos(-85.5 deg), (out_r(mid_z) - cup_t) * sin(-85.5 deg), mid_z], z: [cos(-85.5 deg), sin(-85.5 deg), 0], x: [-sin(-85.5 deg), cos(-85.5 deg), 0])
+  sketch f_room on f_at { round_hole = circle(d: shell.win_d) }
+  f_open = cut(f_room, from: -3 mm, depth: 6 mm)
+  let skin_low = mid_z - shell.win_d / 2 - 0.3 mm
+  let skin_top = mid_z + shell.win_d / 2 + 0.3 mm
+  sketch skin_section on xz { band = polygon([[out_r(skin_low) - hinge_t, skin_low], [out_r(skin_low), skin_low], [out_r(skin_top), skin_top], [out_r(skin_top) - hinge_t, skin_top]]) }
+  thin_skin = revolve(skin_section, axis: y)
+  sketch a_button_plan on a_at { disc = circle(d: button_d) }
+  a_button = extrude(a_button_plan, cup_t + proud)
+  sketch b_button_plan on b_at { disc = circle(d: button_d) }
+  b_button = extrude(b_button_plan, cup_t + proud)
+  sketch c_button_plan on c_at { disc = circle(d: button_d) }
+  c_button = extrude(c_button_plan, cup_t + proud)
+  sketch d_button_plan on d_at { disc = circle(d: button_d) }
+  d_button = extrude(d_button_plan, cup_t + proud)
+  sketch e_button_plan on e_at { disc = circle(d: button_d) }
+  e_button = extrude(e_button_plan, cup_t + proud)
+  sketch f_button_plan on f_at { disc = circle(d: button_d) }
+  f_button = extrude(f_button_plan, cup_t + proud)
+
+  // The gap for the strap's thick PLA wall, open at the top so the cup slides on from below.
+  let gap = shell.island + 0.25 deg
+  let gap_hi = shell.strap_angle + gap
+  frame strap_side = place(origin: [0, 0, 0], z: [sin(gap_hi), -cos(gap_hi), 0], x: [cos(gap_hi), sin(gap_hi), 0])
+  sketch strap_room on strap_side { room = polygon([[shell.low_r - 4 mm, 3.4 mm], [shell.low_r + 4 mm, 11.4 mm], [shell.low_r + 4 mm, h + 1 mm], [shell.low_r - 4 mm, h + 1 mm]]) }
+  strap_gap = cut(strap_room, axis: y, angle: 2 * gap)
+
+  // Openings for the charging port, jack, gas vent, light and microphone, each a little bigger than the shell's own.
+  frame port_place = place(origin: [-r - 1 mm, shell.port_y, h - shell.port_drop], z: [-1, 0, 0], x: [0, -1, 0])
+  sketch port_plan on port_place { outline = rect(shell.port_w + 0.5 mm, shell.port_h + 0.5 mm, corner: 2.8 mm) }
+  port = cut(port_plan, depth: 6 mm)
+  frame jack_place = place(origin: [-r - 1 mm, shell.port_y + shell.socket_gap, h - shell.jack_drop], z: [-1, 0, 0], x: [0, -1, 0])
+  sketch jack_plan on jack_place { outline = circle(d: shell.jack_w + 0.5 mm) }
+  jack = cut(jack_plan, depth: 6 mm)
+  // why: the gas vent must never be covered.
+  frame vent_at = place(origin: [shell.vent_r * cos(shell.vent_angle), shell.vent_r * sin(shell.vent_angle), 1.45 mm - shell.under], z: [sin(shell.vent_tilt) * cos(shell.vent_angle), sin(shell.vent_tilt) * sin(shell.vent_angle), -cos(shell.vent_tilt)], x: [-sin(shell.vent_angle), cos(shell.vent_angle), 0])
+  sketch vent_plan on vent_at { outline = circle(d: 13.5 mm) }
+  vent = cut(vent_plan, from: -3 mm, depth: 7 mm)
+  frame light_place = place(origin: [(r + 1 mm) * cos(shell.window_angle), (r + 1 mm) * sin(shell.window_angle), h - shell.window_drop], z: [cos(shell.window_angle), sin(shell.window_angle), 0], x: [-sin(shell.window_angle), cos(shell.window_angle), 0])
+  sketch light_plan on light_place { outline = circle(d: shell.window_d + 0.6 mm) }
+  light = cut(light_plan, depth: 4 mm)
+  frame mic_at = place(origin: [(r + 1 mm) * cos(shell.mic_angle), (r + 1 mm) * sin(shell.mic_angle), h - shell.mic_drop], z: [cos(shell.mic_angle), sin(shell.mic_angle), 0], x: [-sin(shell.mic_angle), cos(shell.mic_angle), 0])
+  sketch mic_plan on mic_at { outline = circle(d: 2 mm) }
+  mic = cut(mic_plan, depth: 4 mm)
+
+  // The underside is plain: the user asked for no lettering.
+  frame print_bed = place(origin: [0, 0, -shell.under], z: [0, 0, -1], x: [1, 0, 0])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

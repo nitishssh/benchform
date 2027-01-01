@@ -1,0 +1,20 @@
+partdown 3
+part "Button post (PLA)" {
+  material "PLA"
+  color "#e08a3c"
+  made by print(walls: 3, infill: 100)
+
+  // why: separate, because its length comes from a photo. Glue it to the back of the TPU button from inside, after the cup is on. Too long: trim the tip.
+  use shell = part("shell.part")
+  param angle = 92 deg in -95..95 deg "Button's place round the rim"
+  param tip_end = 62.3 mm in 59.5..62.6 mm "Tip ends this far from the centre"
+  let back = shell.rim_d / 2 - 0.59 mm * (shell.height - 11.4 mm) / (shell.height - 6.88 mm) - 0.94 mm
+  // A round foot, glued to the back of the round button, and a small flat rib that presses the switch, like the old skin's.
+  frame foot_at = place(origin: [back * cos(angle), back * sin(angle), 11.4 mm], z: [-cos(angle), -sin(angle), 0], x: [-sin(angle), cos(angle), 0])
+  sketch foot_plan on foot_at { foot_disc = circle(d: 3.8 mm) }
+  foot = extrude(foot_plan, 0.8 mm)
+  sketch tip_plan on foot_at { rib = rect(2.8 mm, 1.6 mm) }
+  tip = extrude(tip_plan, back - tip_end)
+  frame print_bed = place(foot.start, at: [0, 0])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}
