@@ -1,0 +1,15 @@
+partdown 3
+part "Driver magnet's end (keep clear)" {
+  material "Steel" (density: 7500 kg/m3)
+  color "#5b6470"
+  bought
+
+  use shell = part("shell.part")
+  // why: this is a piece of the original top half that reaches down here. It is only for checking the fit, and is not to be made.
+  // rough: scaled from two photos of the top half, so sizes may be 1 to 2 mm out.
+  // The driver's magnet, which hangs down through the board's round hole. Photo 4 puts its end about 14 mm below the rim.
+  sketch magnet_plan on xy(shell.height - 14.2 mm) { disc = circle(d: 42 mm, center: [-12.8 mm, -1 mm]) }
+  // why: the user asked for it to be flat. This thin disc marks where the magnet's end comes to. The real magnet goes on up from here through the board's hole.
+  magnet = extrude(magnet_plan, 0.6 mm)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

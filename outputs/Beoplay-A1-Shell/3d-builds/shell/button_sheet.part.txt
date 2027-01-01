@@ -1,0 +1,14 @@
+partdown 3
+part "Button rubber sheet (cut from bought sheet)" {
+  material "Silicone rubber" (density: 1150 kg/m3)
+  color "#d9dcd8"
+  made by cut
+
+  use shell = part("shell.part")
+  // why: one sheet with no holes is both the air seal and the return spring. No glue goes on it.
+  param sheet_t = 0.5 mm in 0.3..0.6 mm "Silicone sheet thickness (bought)"
+  let mid_z = shell.height - shell.button_drop
+  sketch sheet_plan on yz(shell.seat_r - sheet_t) { outline = rect(12 mm, 8 mm, center: [0, mid_z], corner: 1 mm) }
+  sheet = extrude(sheet_plan, sheet_t)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

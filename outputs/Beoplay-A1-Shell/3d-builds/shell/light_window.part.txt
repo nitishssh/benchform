@@ -1,0 +1,32 @@
+partdown 3
+part "Light window (draft)" {
+  material "PLA"
+  // why: print it in natural (unpigmented) PLA, or cut it from clear acrylic. How much light gets through has not been tested.
+  color "#eef1ee"
+  made by print(walls: 4, infill: 100)
+  or made by machine, material "Acrylic"
+
+  use shell = part("shell.part")
+  param flange_d = 5.2 mm in 4.5..5.4 mm "Glued flange diameter"
+  param flange_t = 1 mm in 0.8..1.4 mm "Glued flange thickness"
+
+  // why: drawn in the shell's own axes, facing +X, so its flange follows the shell's inner wall.
+  let r = shell.rim_d / 2
+  let h = shell.height
+  let mid_z = h - shell.window_drop
+  let inner_r = formula(z, is: r - shell.wall - 0.59 mm * (h - z) / (h - 6.88 mm))
+  let back = inner_r(mid_z) - flange_t
+
+  // The flange closes the hole from inside, and is glued all round.
+  sketch flange_plan on yz(back) { outline = circle(d: flange_d, center: [0, mid_z]) }
+  flange_disc = extrude(flange_plan, 2 mm)
+  sketch wall_section on xz { inside = polygon([[0, 0], [inner_r(0 mm), 0], [inner_r(h), h], [0, h]]) }
+  wall_fit = cut(wall_section, axis: y, outside: true)
+
+  // The clear rod carries the light to the outside, and ends just under the silicone band, so the band must be clear or thin white.
+  sketch rod_plan on yz(back) { outline = circle(d: shell.window_d, center: [0, mid_z]) }
+  light_rod = extrude(rod_plan, r - 0.59 mm * shell.window_drop / (h - 6.88 mm) - shell.skin_t - 0.1 mm - back)
+
+  frame print_bed = place(flange_disc.start, at: [0, mid_z])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

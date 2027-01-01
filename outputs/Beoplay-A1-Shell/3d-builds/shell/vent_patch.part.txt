@@ -1,0 +1,12 @@
+partdown 3
+part "Vent patch (bought)" {
+  material "ePTFE membrane" (density: 700 kg/m3)
+  color "#e9ebe8"
+  bought
+  designation "Adhesive ePTFE vent patch, 10 mm"
+
+  // why: it must be a vent patch with a stated low release pressure. An ordinary stuck-on patch may hold too long when a battery fails.
+  sketch patch_plan on xy { disc = circle(d: 10 mm) }
+  patch = extrude(patch_plan, 0.3 mm)
+  frame back = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

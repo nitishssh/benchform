@@ -1,0 +1,107 @@
+partdown 3
+part "Circuit board (traced from photo)" {
+  material "FR4" (density: 1850 kg/m3)
+  color "#1f5f99"
+  bought
+
+  // why: this is a stand-in for checking the shell. It is not a design to make a board from.
+  param board_t = 1.6 mm in 0.8..2 mm "Board thickness (guess)"
+  param button_z = 2 mm in 1..4 mm "Button centre above board (guess)"
+  param cap_h = 8 mm in 4..14 mm "Capacitor height (guess)"
+  param coil_h = 5 mm in 2..8 mm "Coil height (guess)"
+  param plug_h = 6 mm in 3..9 mm "Plug height (guess)"
+  param shield_h = 3 mm in 1..5 mm "Metal can height (guess)"
+  param chip_h = 1.5 mm in 0.8..3 mm "Chip height (guess)"
+
+  // The outline and centre opening, traced from the photo at a 133 mm rim. The edge under the battery is hidden, so it is a guess, set wide enough for the holder's measured length.
+  sketch board_plan on xy {
+    outline = polygon([[-58.2 mm, 21.7 mm], [-42.5 mm, 42.9 mm], [-34.2 mm, 43.5 mm], [-29.0 mm, 48.6 mm], [-26.0 mm, 54.1 mm], [-16.7 mm, 58.2 mm], [-6.8 mm, 59.9 mm], [2.9 mm, 59.0 mm], [2.9 mm, 53.6 mm], [15.7 mm, 53.6 mm], [16.2 mm, 57.2 mm], [22.8 mm, 55.5 mm], [31.6 mm, 51.1 mm], [39.3 mm, 45.7 mm], [43.4 mm, 41.8 mm], [50.2 mm, 33.0 mm], [50.2 mm, 29.4 mm], [43 mm, 29.4 mm], [43 mm, 40.9 mm], [40.4 mm, 40.9 mm], [21.2 mm, 40.9 mm], [23.1 mm, -37.2 mm], [45.3 mm, -37.4 mm], [45.3 mm, -20.8 mm], [53.8 mm, -20.8 mm], [53.8 mm, -28.5 mm], [48 mm, -36.5 mm], [41.5 mm, -39.7 mm], [37.1 mm, -39.7 mm], [31.6 mm, -44.7 mm], [22.8 mm, -50.7 mm], [14.0 mm, -54.5 mm], [5.3 mm, -57.3 mm], [-5.7 mm, -58.6 mm], [-16.7 mm, -56.2 mm], [-23.8 mm, -51.2 mm], [-24.9 mm, -46.3 mm], [-38.6 mm, -46.3 mm], [-46.3 mm, -39.7 mm], [-52.3 mm, -30.9 mm], [-55.6 mm, -22.7 mm], [-43.9 mm, -19.1 mm], [-43.9 mm, 14.6 mm], [-58.9 mm, 15.1 mm]]) - circle(d: 44.6 mm, center: [-12.8 mm, -1.0 mm]) - slot(from: [18.4 mm, 17.3 mm], to: [30 mm, 17.3 mm], width: 8 mm) - slot(from: [20.1 mm, -10 mm], to: [30 mm, -10 mm], width: 8 mm)
+  }
+  board = extrude(board_plan, board_t)
+
+  // Screw holes, read from the photos a second time and not copied from the shell.
+  // rough: the last two are on arms under the battery's ends. Their shape is a guess from one dim photo.
+  screw_holes = hole(board.top, at: [[-21 mm, 51.6 mm], [-34.2 mm, -41.1 mm], [45.6 mm, 33.6 mm], [49 mm, -24.5 mm]], d: 2.6 mm)
+
+  // rough: flat chips and the radio module, heights guessed.
+  sketch chips_plan on board.top {
+    s0 = rect(17 mm, 17 mm, center: [-24.7 mm, 33.6 mm], turn: -1 deg)
+    s1 = rect(10 mm, 8.5 mm, center: [6.0 mm, 30.3 mm])
+    s2 = rect(4.6 mm, 4.6 mm, center: [-41.8 mm, 18.5 mm])
+    s3 = rect(5 mm, 5 mm, center: [11.9 mm, -24.6 mm])
+  }
+  chips = extrude(chips_plan, chip_h)
+  color chips.end "#3f7a4c"
+  color chips.sides "#3f7a4c"
+
+  // rough: the metal can over the radio parts, height guessed.
+  sketch shield_plan on board.top {
+    s0 = polygon([[-42.8 mm, -17.3 mm], [-34.0 mm, -18.2 mm], [-29.0 mm, -23.0 mm], [-28.5 mm, -28.5 mm], [-10.6 mm, -27.4 mm], [-10.6 mm, -45.4 mm], [-28.2 mm, -45.4 mm], [-28.2 mm, -37.8 mm], [-41.9 mm, -37.8 mm], [-46.1 mm, -36.4 mm], [-46.1 mm, -21.1 mm]])
+  }
+  shield = extrude(shield_plan, shield_h)
+  color shield.end "#c9b8a8"
+  color shield.sides "#c9b8a8"
+
+  // rough: coils, heights guessed.
+  sketch coils_plan on board.top {
+    s0 = circle(d: 8 mm, center: [-7.4 mm, 42.8 mm])
+    s1 = circle(d: 8 mm, center: [0.7 mm, 44.6 mm])
+    s2 = rect(10 mm, 10 mm, center: [10.0 mm, 46.4 mm])
+    s3 = rect(10 mm, 6.8 mm, center: [20.3 mm, 44.4 mm])
+    s4 = rect(11.5 mm, 11.5 mm, center: [2.3 mm, -29.0 mm])
+  }
+  coils = extrude(coils_plan, coil_h)
+  color coils.end "#2b2724"
+  color coils.sides "#2b2724"
+
+  // rough: round capacitors, heights guessed.
+  sketch capacitors_plan on board.top {
+    s0 = circle(d: 8.2 mm, center: [16.7 mm, 28.9 mm])
+    s1 = circle(d: 8.5 mm, center: [-11.7 mm, -54.5 mm])
+    s2 = circle(d: 11.5 mm, center: [10.8 mm, -46.9 mm])
+    s3 = circle(d: 11 mm, center: [22.3 mm, -42.1 mm])
+    s4 = circle(d: 9.5 mm, center: [32.7 mm, -40.3 mm])
+  }
+  capacitors = extrude(capacitors_plan, cap_h)
+  color capacitors.end "#2f7d4f"
+  color capacitors.sides "#2f7d4f"
+
+  // rough: plug sockets, heights guessed.
+  sketch plugs_plan on board.top {
+    s0 = rect(7 mm, 8 mm, center: [-13.4 mm, 54.4 mm], turn: 8 deg)
+    s1 = rect(9 mm, 8.5 mm, center: [29.4 mm, 48.4 mm], turn: -28 deg)
+    s2 = rect(6 mm, 3.6 mm, center: [41.6 mm, 41.6 mm], turn: -35 deg)
+    s3 = rect(9 mm, 7.5 mm, center: [-0.8 mm, -49.3 mm])
+  }
+  plugs = extrude(plugs_plan, plug_h)
+  color plugs.end "#e6e0d4"
+  color plugs.sides "#e6e0d4"
+
+  // rough: the six push switches. In the bare-board photo the last three sit about 2 mm further in than the first three. Positions are traced, heights guessed.
+  sketch switches_plan on board.top {
+    s0 = rect(7.5 mm, 6.5 mm, center: [-1.8 mm, 57.7 mm], turn: 1.7 deg)
+    s1 = rect(7.5 mm, 6.5 mm, center: [18.7 mm, 54.2 mm], turn: -19.0 deg)
+    s2 = rect(7.5 mm, 6.5 mm, center: [36.9 mm, 44.1 mm], turn: -39.9 deg)
+    s3 = rect(7.5 mm, 6.5 mm, center: [40.6 mm, -37.6 mm], turn: -132.8 deg)
+    s4 = rect(7.5 mm, 6.5 mm, center: [23.5 mm, -50.2 mm], turn: -154.9 deg)
+    s5 = rect(7.5 mm, 6.5 mm, center: [4.5 mm, -55.2 mm], turn: -175.3 deg)
+  }
+  switches = extrude(switches_plan, 2 * button_z)
+  color switches.end "#1f1f21"
+  color switches.sides "#1f1f21"
+
+  // rough: the pressing tips face the wall. Their height decides whether they meet the shell openings.
+  sketch tips_plan on xy(board_t + button_z - 0.8 mm) {
+    s0 = rect(3.5 mm, 2 mm, center: [-1.9 mm, 61.2 mm], turn: 1.7 deg)
+    s1 = rect(3.5 mm, 2 mm, center: [19.8 mm, 57.5 mm], turn: -19.0 deg)
+    s2 = rect(3.5 mm, 2 mm, center: [39.1 mm, 46.8 mm], turn: -39.9 deg)
+    s3 = rect(3.5 mm, 2 mm, center: [43.2 mm, -40.0 mm], turn: -132.8 deg)
+    s4 = rect(3.5 mm, 2 mm, center: [25.0 mm, -53.3 mm], turn: -154.9 deg)
+    s5 = rect(3.5 mm, 2 mm, center: [4.8 mm, -58.7 mm], turn: -175.3 deg)
+  }
+  tips = extrude(tips_plan, 1.6 mm)
+  color tips.end "#d8d4cc"
+  color tips.sides "#d8d4cc"
+
+  frame underside = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

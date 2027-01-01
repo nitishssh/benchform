@@ -1,0 +1,20 @@
+partdown 3
+part "Air leak test lid" {
+  material "PLA"
+  color "#6fa8dc"
+  made by print(walls: 4, infill: 100)
+  // why: it closes the empty shell so that air can be pushed in and leaks found. It is a test tool, not a speaker part.
+  param rim_d = 133 mm in 120..140 mm "Lid diameter (the shell's rim)"
+  param plate_t = 3 mm in 2.4..4 mm "Lid thickness"
+  sketch disc on xy { outline = circle(d: rim_d) }
+  plate = extrude(disc, plate_t)
+  // Aquarium air tube, 4 mm inside, pushes over this.
+  sketch neck_plan on xy { outline = circle(d: 4.6 mm) }
+  neck = extrude(neck_plan, plate_t + 12 mm)
+  sketch foot_plan on xy { outline = circle(d: 10 mm) }
+  foot = extrude(foot_plan, plate_t + 2.5 mm)
+  sketch bore_plan on xy { outline = circle(d: 2 mm) }
+  bore = cut(bore_plan, depth: 40 mm, both: true)
+  frame print_bed = place(plate.start, at: [0, 0])
+  check min_wall >= 1.2 mm
+}

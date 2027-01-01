@@ -1,0 +1,21 @@
+partdown 3
+part "Microphone foam seat (cut from bought foam)" {
+  material "Silicone foam" (density: 250 kg/m3)
+  color "#8f9499"
+  made by cut
+
+  use shell = part("shell.part")
+  // rough: a common small capsule is 4 mm across. Measure the real one.
+  param mic_d = 4 mm in 3..4.6 mm "Microphone diameter (guess)"
+  let r = shell.rim_d / 2
+  let h = shell.height
+  let mid_z = h - shell.mic_drop
+  let inner_r = formula(z, is: r - shell.wall - 0.59 mm * (h - z) / (h - 6.88 mm))
+
+  // A thick ring of self-adhesive closed-cell foam. The microphone pushes into its hole, facing the wall.
+  sketch seat_plan on yz(60.7 mm) { outline = circle(d: 8 mm, center: [0, mid_z]) - circle(d: mic_d, center: [0, mid_z]) }
+  seat = extrude(seat_plan, 4 mm)
+  sketch wall_section on xz { inside = polygon([[0, 0], [inner_r(0 mm), 0], [inner_r(h), h], [0, h]]) }
+  wall_fit = cut(wall_section, axis: y, outside: true)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

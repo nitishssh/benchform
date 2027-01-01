@@ -1,0 +1,14 @@
+partdown 3
+part "Battery pack (measured)" {
+  material "Lithium cell" (density: 2300 kg/m3)
+  color "#3a3d42"
+  bought
+
+  use shell = part("shell.part")
+  // why: the size was measured by the user.
+  // rough: the lean is from photos.
+  // Two round cells side by side, one in the groove and one up beside the wall.
+  sketch pack_section on xz { outline = slot(from: shell.cell_a, to: shell.cell_b, width: shell.pack_t) }
+  pack = extrude(pack_section, shell.pack_l, both: true)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

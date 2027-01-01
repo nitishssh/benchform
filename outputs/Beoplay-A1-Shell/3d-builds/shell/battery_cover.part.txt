@@ -1,0 +1,89 @@
+partdown 3
+part "Original battery holder (traced from photos)" {
+  // rough: it looks like thin black-coated metal in the photos, but could be plastic.
+  material "304 stainless"
+  color "#26282b"
+  bought
+
+  use shell = part("shell.part")
+  // rough: this is a stand-in for the original holder, so that the shell keeps clear of it. Outline sizes are scaled from photos, to about 1.5 mm.
+  param foam_t = 0.3 mm in 0.3..1.5 mm "Foam under the holder (guess)"
+  param sheet_t = 0.8 mm in 0.5..1.2 mm "Holder thickness (guess)"
+  param holder_l = 73.5 mm in 66..76 mm "Holder length (measured)"
+  param shift = -0.9 mm in -3..4 mm "Holder's middle past the pack's middle (from photos, check)"
+  // why: the top half's boss stands about 1 mm past its rim and the post stops 3 mm below ours. This ear fills the 2 mm left between them.
+  param ear_t = 2 mm in 1..3 mm "Strap-side ear thickness (guess)"
+  // rough: the user measured 27 mm between the holes on each side of the holder and 27.5 mm between the shell's posts. The ears are drawn on the posts, so the holes need 0.25 mm of play each.
+  let a = shell.cell_a
+  let b = shell.cell_b
+  let t = shell.pack_lean
+  let ear_z = shell.wall + shell.inner_z
+  let strap_ear_z = shell.wall + shell.strap_h
+  let low = ear_z + 1.7 mm
+  let inner = shell.pack_t / 2 + foam_t
+  let outer = inner + sheet_t
+
+  // The sheet that wraps over the leaning pack, then drops straight down on the strap side as a skirt.
+  sketch cover_section on xz {
+    around = slot(from: a, to: b, width: 2 * outer) - slot(from: a, to: b, width: 2 * inner)
+    keep_side = polygon([[-30 mm, low], [a[0], low], a, b, [b[0] + 30 mm, b[1]], [30 mm, 70 mm], [-30 mm, 70 mm]])
+    skirt = polygon([[b[0] + inner, strap_ear_z], [b[0] + outer, strap_ear_z], [b[0] + outer, b[1] + 0.1 mm], [b[0] + inner, b[1] + 0.1 mm]])
+    outline = (around & keep_side) + skirt
+  }
+  cover = extrude(cover_section, holder_l, from: -(holder_l / 2 + shift))
+
+  // The skirt only reaches down in two lobes, one for each ear, with a gap between them in front of the strap's pocket.
+  sketch skirt_plan on yz(60 mm) {
+    end_a = rect(40 mm, 40 mm, center: [-42.1 mm, b[1] + 1 mm - 20 mm], corner: 4 mm)
+    end_b = rect(40 mm, 40 mm, center: [49.7 mm, b[1] + 1 mm - 20 mm], corner: 4 mm)
+    middle = rect(18 mm, 40 mm, center: [4.5 mm, b[1] - 5 mm - 20 mm], corner: 2 mm)
+  }
+  skirt_gaps = cut(skirt_plan, depth: 60 mm - b[0] - 4 mm)
+
+  // Three windows in the leaning side, where the foam shows.
+  frame panel = place(origin: [a[0] - outer * sin(t), 0, a[1] + outer * cos(t)], z: [-sin(t), 0, cos(t)], x: [0, 1, 0])
+  sketch windows_plan on panel {
+    w_a = rect(16 mm, 10 mm, center: [-18.5 mm, -9 mm], corner: 2 mm)
+    w_b = rect(12 mm, 10 mm, center: [2.2 mm, -9 mm], corner: 2 mm)
+    w_c = rect(16 mm, 10 mm, center: [22.7 mm, -9 mm], corner: 2 mm)
+  }
+  windows = cut(windows_plan, depth: sheet_t + foam_t)
+
+  // The two ears beside the board. Photo 1 shows them down in the board's two notches, so they sit straight on the shell's supports.
+  // rough: photo 2 also shows a small tab at each end, left out because what it hooks on to can't be seen.
+  let c = cos(shell.pack_turn)
+  let s = sin(shell.pack_turn)
+  let ear = formula(p, is: [(p[0] - shell.pack_x) * c + (p[1] - shell.pack_y) * s, (p[1] - shell.pack_y) * c - (p[0] - shell.pack_x) * s])
+  let ear_a = ear(shell.boards[2])
+  let ear_b = ear(shell.boards[3])
+  let ear_c = ear(shell.posts[5])
+  let ear_d = ear(shell.posts[4])
+  sketch ears_plan on xy(ear_z) {
+    round_a = circle(d: 7 mm, center: ear_a)
+    round_b = circle(d: 7 mm, center: ear_b)
+    arm_a = rect(-10 mm - ear_a[0], 7 mm, center: [(ear_a[0] - 10 mm) / 2, ear_a[1]])
+    arm_b = rect(-10 mm - ear_b[0], 7 mm, center: [(ear_b[0] - 10 mm) / 2, ear_b[1]])
+    clear = rect(20 mm, 60 mm, center: [-20.05 mm, 0])
+    outline = (round_a + round_b + arm_a + arm_b) & clear
+  }
+  ears = extrude(ears_plan, 2.4 mm)
+  sketch screw_plan on xy(ear_z + 2.4 mm) { holes = repeat(circle(d: 2.6 mm), at: [ear_a, ear_b]) }
+  screw_holes = cut(screw_plan, depth: 3 mm)
+
+  // The two ears beside the strap, on the shell's two posts there. The one at d is worn bright, which fits the top half's boss pressing on it.
+  sketch strap_ears_plan on xy(strap_ear_z) {
+    round_c = circle(d: 6.6 mm, center: ear_c)
+    round_d = circle(d: 7.4 mm, center: ear_d)
+    arm_c = rect(ear_c[0] - b[0] - inner, 6.6 mm, center: [(ear_c[0] + b[0] + inner) / 2, ear_c[1]])
+    arm_d = rect(ear_d[0] - b[0] - inner, 7.4 mm, center: [(ear_d[0] + b[0] + inner) / 2, ear_d[1]])
+    clear = rect(20 mm, 60 mm, center: [b[0] + inner + 10 mm, 0])
+    outline = (round_c + round_d + arm_c + arm_d) & clear
+  }
+  strap_ears = extrude(strap_ears_plan, ear_t)
+  sketch strap_holes_plan on xy(strap_ear_z + ear_t) {
+    hole_c = circle(d: 2.6 mm, center: ear_c)
+    hole_d = circle(d: 3.2 mm, center: ear_d)
+  }
+  strap_holes = cut(strap_holes_plan, depth: ear_t + 0.5 mm)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

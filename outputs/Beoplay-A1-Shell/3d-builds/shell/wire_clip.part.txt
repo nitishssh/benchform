@@ -1,0 +1,38 @@
+partdown 3
+part "Wire clip (test fit)" {
+  material "PLA"
+  color "#e08a2e"
+  made by print(walls: 4, infill: 100)
+  or made by print(walls: 4, infill: 100), material "ULTEM 9085, natural colour" (density: 1270 kg/m3)
+
+  use shell = part("shell.part")
+  // why: the battery's wires pass this case screw post, and the top half's post comes down on it. The clip keeps the wires below the post's top, so they can't lie between the two.
+  // It snaps on round the post after the wires are in place, and gets a dot of glue. The top half's post then sits just above it.
+  // rough: the post's place, the capacitor and the wires' sleeve are read from a photo, so try it with soft cord of the same size first, never with the battery, and glue it only after that.
+  param clip_t = 1.6 mm in 1.2..2 mm "Clip thickness"
+  param reach = 7.4 mm in 6..8 mm "Reach of the tab from the post's middle"
+  let post = shell.posts[3]
+  let top = shell.height - shell.post_drop - 0.2 mm
+  let far = sqrt(post[0] * post[0] + post[1] * post[1])
+  frame at_post = place(origin: [post[0], post[1], top - clip_t], z: [0, 0, 1], x: [-post[0] / far, -post[1] / far, 0])
+  sketch clip_plan on at_post {
+    ring = circle(d: shell.post_d + 3.4 mm)
+    tab = rect(reach, 6 mm, center: [reach / 2, 0], corner: 1 mm)
+    bore = circle(d: shell.post_d + 0.1 mm)
+    mouth = rect(8 mm, 3.8 mm, center: [-4 mm, 0])
+    outline = ring + tab - bore - mouth
+  }
+  clip = extrude(clip_plan, clip_t)
+  // Clears the capacitor beside the wires.
+  sketch cap_plan on xy(top - clip_t) { round_gap = circle(d: 12.1 mm, center: [10.8 mm, -46.9 mm]) }
+  cap_gap = cut(cap_plan, from: -5 mm, depth: 10 mm)
+  // Clears the shell's wall behind the post.
+  sketch wall_plan on xy(top - clip_t) { round_edge = circle(r: 63.5 mm) }
+  wall_gap = cut(wall_plan, from: -5 mm, depth: 10 mm, outside: true)
+  // Clears the power button's frame, so the clip has only one full hook. The glue and the top half's post keep it down.
+  let turn_f = shell.button_angles[5]
+  sketch frame_plan on xy(top - clip_t) { room = rect(6 mm, 15 mm, center: [64.1 mm * cos(turn_f), 64.1 mm * sin(turn_f)], turn: turn_f) }
+  frame_gap = cut(frame_plan, from: -5 mm, depth: 10 mm)
+  frame print_bed = place(clip.start, at: [post[0], post[1]])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

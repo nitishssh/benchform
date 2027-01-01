@@ -1,0 +1,22 @@
+partdown 3
+part "Board screw (original, silver)" {
+  material "Steel"
+  color "#b9bcc0"
+  bought
+
+  // rough: the head is scaled from photo 1 and looks like a six-lobe (Torx) one. The user measured the thread, length and head height.
+  param head_d = 5.7 mm in 4..7 mm "Head diameter (from photo, check)"
+  param head_h = 2 mm in 1..2.6 mm "Head height (measured)"
+  param length = 6 mm in 4..6.4 mm "Length that suits these posts (measured one is 7.5 mm, too long)"
+  // How far the head stands above the plastic, which is the thickness of what the screw holds down.
+  let grip = 1.6 mm
+  // why: the thread is drawn at its core, so it just fills the pilot hole. The real thread is wider and cuts into the plastic.
+  sketch core_plan on xy(grip) { core = circle(d: 2.1 mm) }
+  shank = extrude(core_plan, length, down: true)
+  sketch head_plan on xy(grip) { disc = circle(d: head_d) }
+  head = extrude(head_plan, head_h)
+  crown = fillet(edges(head.end), 1.4 mm)
+  sketch drive_plan on xy(grip + head_h) { star = rect(2.6 mm, 0.9 mm) + rect(2.6 mm, 0.9 mm, turn: 60 deg) + rect(2.6 mm, 0.9 mm, turn: 120 deg) }
+  drive = cut(drive_plan, depth: 1 mm)
+  frame entry = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

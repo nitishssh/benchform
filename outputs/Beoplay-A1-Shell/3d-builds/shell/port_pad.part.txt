@@ -1,0 +1,26 @@
+partdown 3
+part "Port pad on the flap (cut from bought sheet)" {
+  material "Silicone rubber" (density: 1150 kg/m3)
+  color "#c8cbc6"
+  made by cut then glue
+
+  use shell = part("shell.part")
+  // why: the sockets reach into the wall, so there is no room for hard plugs. This soft pad and its partner are glued to the back of the flap with silicone glue, which does hold on silicone, and leaves no small hard plug to come off.
+  param pad_t = 1 mm in 0.8..1.2 mm "Silicone sheet thickness (bought)"
+  let mid = shell.height - shell.port_drop
+  let out_r = formula(z, is: shell.rim_d / 2 - 0.59 mm * (shell.height - z) / (shell.height - 6.88 mm) - shell.skin_t - 0.02 mm)
+  let low = mid - 5 mm
+  let high = mid + 5 mm
+  sketch wall_section on xz { ring = polygon([[out_r(low) - pad_t, low], [out_r(low), low], [out_r(high), high], [out_r(high) - pad_t, high]]) }
+  sheet = revolve(wall_section, axis: y)
+  frame front = place(origin: [-70 mm, 0, mid], z: [-1, 0, 0], x: [0, -1, 0])
+  // Drawn just free of the opening. Cut it to match the opening, for a light grip.
+  sketch size_plan on front {
+    usb = rect(shell.port_w - 0.06 mm, shell.port_h - 0.06 mm, center: [-shell.port_y, 0], corner: 2.57 mm)
+    outline = usb
+  }
+  size = cut(size_plan, depth: 20 mm, outside: true)
+  sketch far_plan on xy { outline = rect(130 mm, 140 mm, center: [15 mm, 0]) }
+  far_side = cut(far_plan, from: -30 mm, depth: 60 mm)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

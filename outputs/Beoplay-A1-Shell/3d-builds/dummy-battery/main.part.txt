@@ -1,0 +1,15 @@
+partdown 3
+part "Dummy battery (for the test fit)" {
+  material "PLA"
+  color "#d9b44a"
+  made by print(walls: 3, infill: 10)
+  // why: it stands in for the real battery, so the PLA shell can be tried without one. The sizes are the user's own.
+  param w = 38 mm in 34..40 mm "Width"
+  param t = 18.8 mm in 17..20 mm "Thickness"
+  param l = 68 mm in 64..71 mm "Length"
+  sketch end on xy { outline = slot(from: [-(w - t) / 2, 0], to: [(w - t) / 2, 0], width: t) }
+  pack = extrude(end, l)
+  sketch words on pack.end { line = text("DUMMY", height: 5.5 mm, font: bold, at: [0, -2.7 mm], align: center) }
+  mark = cut(words, depth: 0.6 mm)
+  frame print_bed = place(pack.start, at: [0, 0])
+}

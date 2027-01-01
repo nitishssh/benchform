@@ -1,0 +1,23 @@
+partdown 3
+part "Battery holder screw (original, black)" {
+  material "Steel"
+  color "#2a2a2c"
+  bought
+
+  // rough: the head is scaled from photo 1 and looks like a six-lobe (Torx) one. The user measured the board and holder screws: 1.5 mm thread, 7.5 mm long and a 2 mm high head. The M3 screw they measured (2.9 mm thread, 9.9 mm long, 2.8 mm head) is taken to be the one that joins the two halves.
+  param head_d = 5.3 mm in 4..7 mm "Head diameter (from photo, check)"
+  param head_h = 2 mm in 1..3.2 mm "Head height (measured)"
+  param length = 7.5 mm in 4..14 mm "Length under the head (measured)"
+  // How far the head stands above the plastic, which is the thickness of what the screw holds down.
+  param grip = 2.4 mm in 1..7 mm "Thickness it holds down (guess)"
+  param core_d = 2.1 mm in 1.1..2.7 mm "Core of the 2.5 mm thread (measured outside)"
+  // why: the thread is drawn at its core, so it just fills the pilot hole. The real thread is wider and cuts into the plastic.
+  sketch core_plan on xy(grip) { core = circle(d: core_d) }
+  shank = extrude(core_plan, length, down: true)
+  sketch head_plan on xy(grip) { disc = circle(d: head_d) }
+  head = extrude(head_plan, head_h)
+  crown = fillet(edges(head.end), 1.4 mm)
+  sketch drive_plan on xy(grip + head_h) { star = rect(2.6 mm, 0.9 mm) + rect(2.6 mm, 0.9 mm, turn: 60 deg) + rect(2.6 mm, 0.9 mm, turn: 120 deg) }
+  drive = cut(drive_plan, depth: 1 mm)
+  frame entry = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

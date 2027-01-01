@@ -1,0 +1,234 @@
+{
+ "title": "Try it",
+ "show": "world",
+ "format": "4.160",
+ "physics": 8,
+ "result": "simulated",
+ "about": "Undo four screws and lift off the battery holder to see the battery. A PLA shell is for test fits, with no real battery",
+ "place": "workbench",
+ "design": {
+  "hollow": [
+   "shell",
+   "board",
+   "gasket",
+   "skin"
+  ],
+  "loose": [
+   "battery_cover",
+   "holder_screw_a",
+   "holder_screw_b",
+   "holder_screw_c",
+   "shared_screw"
+  ],
+  "standIns": {
+   "top_tongue": [],
+   "driver_magnet": [],
+   "board": [],
+   "holder_screw_a": [
+    {
+     "cylinder": [
+      "5.3 mm",
+      "1.9 mm"
+     ],
+     "at": [
+      0,
+      0,
+      "3.4 mm"
+     ]
+    }
+   ],
+   "holder_screw_b": [
+    {
+     "cylinder": [
+      "5.3 mm",
+      "1.9 mm"
+     ],
+     "at": [
+      0,
+      0,
+      "3.4 mm"
+     ]
+    }
+   ],
+   "holder_screw_c": [
+    {
+     "cylinder": [
+      "5.3 mm",
+      "1.9 mm"
+     ],
+     "at": [
+      "0 mm",
+      "0 mm",
+      "5.8 mm"
+     ]
+    }
+   ],
+   "shared_screw": [
+    {
+     "cylinder": [
+      "5.7 mm",
+      "2.7 mm"
+     ],
+     "at": [
+      0,
+      0,
+      "7 mm"
+     ]
+    }
+   ],
+   "battery_cover": [
+    {
+     "box": [
+      "5 mm",
+      "5 mm",
+      "2.3 mm"
+     ],
+     "at": [
+      "-14 mm",
+      "15.3 mm",
+      "12.05 mm"
+     ]
+    },
+    {
+     "box": [
+      "5 mm",
+      "5 mm",
+      "2.3 mm"
+     ],
+     "at": [
+      "-14 mm",
+      "-12.2 mm",
+      "12.05 mm"
+     ]
+    },
+    {
+     "box": [
+      "3 mm",
+      "3 mm",
+      "0.8 mm"
+     ],
+     "at": [
+      "24.4 mm",
+      "-13.9 mm",
+      "19.85 mm"
+     ]
+    },
+    {
+     "box": [
+      "8 mm",
+      "73.5 mm",
+      "0.6 mm"
+     ],
+     "at": [
+      "8.4 mm",
+      "-0.9 mm",
+      "39.4 mm"
+     ]
+    }
+   ]
+  }
+ },
+ "props": {},
+ "grips": {
+  "battery_cover": {
+   "kind": "claw",
+   "at": [
+    "40 mm",
+    0,
+    "battery_cover.zmax"
+   ],
+   "from": [
+    0,
+    -0.5,
+    1
+   ]
+  }
+ },
+ "camera": {
+  "from": [
+   "20 deg",
+   "42 deg"
+  ],
+  "at": [
+   "35 mm",
+   0,
+   "12 mm"
+  ],
+  "span": "330 mm"
+ },
+ "scenes": [
+  {
+   "title": "Under the holder",
+   "duration": "10.7 s",
+   "expect": [
+    "design stays upright"
+   ],
+   "inputs": [
+    "128 mm <= shell.rim_d <= 138 mm",
+    "shell.height <= 24 mm"
+   ],
+   "steps": [
+    {
+     "t": "0.6 s",
+     "for": "1.4 s",
+     "carry": "holder_screw_a",
+     "to": [
+      "100 mm",
+      "-40 mm",
+      "shell.zmin + 6 mm"
+     ],
+     "lift": "60 mm",
+     "button": "Take out one screw"
+    },
+    {
+     "t": "2.2 s",
+     "for": "1.4 s",
+     "carry": "holder_screw_b",
+     "to": [
+      "100 mm",
+      "-55 mm",
+      "shell.zmin + 6 mm"
+     ],
+     "lift": "60 mm",
+     "button": "Take out the second"
+    },
+    {
+     "t": "3.8 s",
+     "for": "1.4 s",
+     "carry": "holder_screw_c",
+     "to": [
+      "100 mm",
+      "-25 mm",
+      "shell.zmin + 6 mm"
+     ],
+     "lift": "60 mm",
+     "button": "Take out the third"
+    },
+    {
+     "t": "5.4 s",
+     "for": "1.4 s",
+     "carry": "shared_screw",
+     "to": [
+      "100 mm",
+      "-70 mm",
+      "shell.zmin + 6 mm"
+     ],
+     "lift": "60 mm",
+     "button": "Take out the last"
+    },
+    {
+     "t": "7.2 s",
+     "for": "2.2 s",
+     "carry": "battery_cover",
+     "to": [
+      "112 mm",
+      "62 mm",
+      "shell.zmin + 24 mm"
+     ],
+     "lift": "60 mm",
+     "button": "Lift off the holder"
+    }
+   ]
+  }
+ ]
+}

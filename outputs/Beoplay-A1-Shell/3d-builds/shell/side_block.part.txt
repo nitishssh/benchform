@@ -1,0 +1,36 @@
+partdown 3
+part "Motherboard: USB-C and audio jack block" {
+  material "ABS"
+  color "#33363c"
+  bought
+
+  // why: a stand-in for checking the fit. The user measured its outer end at 34.5 mm and its clear front piece at 25.9 mm with calipers.
+  // rough: its depth from the edge, height and exact place are read from photos.
+  use shell = part("shell.part")
+  param block_w = 34.5 mm in 33..36 mm "Block width at its outer end (measured)"
+  param front_w = 25.9 mm in 25..27 mm "Clear front piece width (measured)"
+  param block_h = 9.6 mm in 6..14 mm "Block height above the board's underside (from photos)"
+  param front_r = 62.4 mm in 61..63 mm "Front of the block from the shell's middle (guess)"
+  param nose = 0.8 mm in 0..2.5 mm "Sockets stand out past the front by (guess, check)"
+  // why: the wall in front of the jack must be 1.5 mm thick, which leaves less room, so the jack is drawn a little further back than the charging socket.
+  param jack_back = 0.25 mm in 0..1 mm "Jack sits behind the charging socket by (guess, check on the print)"
+  let mid = shell.height - shell.port_drop - shell.wall - shell.board_z
+  let low = shell.jack_y + 5.9 mm - block_w
+  let top = shell.jack_y + 5.9 mm
+  sketch block_plan on xy { outline = polygon([[-64 mm, top], [-44.4 mm, top - 0.8 mm], [-44.1 mm, low + 3.6 mm], [-64 mm, low - 1 mm]]) & circle(r: front_r - 0.3 mm) }
+  block = extrude(block_plan, block_h, from: 1.6 mm)
+  // The clear front piece round both sockets, down to the board's underside.
+  sketch front_plan on xy { outline = rect(5 mm, front_w, center: [-61.5 mm, top - front_w / 2]) & circle(r: front_r) }
+  front_piece = extrude(front_plan, 8 mm)
+  color front_piece.sides "#9aa3a8"
+  // rough: a USB-C socket is about 9 x 3.2 mm outside. The jack's body is about 6.8 mm wide in the photos.
+  frame front = place(origin: [-(front_r + nose - 0.4 mm), 0, mid], z: [-1, 0, 0], x: [0, -1, 0])
+  sketch usb_plan on front { outline = rect(9 mm, 3.2 mm, center: [-shell.port_y, 0], corner: 1.5 mm) }
+  usb_socket = extrude(usb_plan, 4 mm, down: true)
+  frame jack_front = place(origin: [-(front_r + nose - 0.4 mm - jack_back), 0, mid], z: [-1, 0, 0], x: [0, -1, 0])
+  sketch jack_plan on jack_front { outline = rect(6.8 mm, 5 mm, center: [-shell.jack_y, 0], corner: 0.8 mm) }
+  jack_socket = extrude(jack_plan, 4 mm, down: true)
+  color usb_socket.sides "#c9ccd0"
+  color jack_socket.sides "#c9ccd0"
+  frame underside = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

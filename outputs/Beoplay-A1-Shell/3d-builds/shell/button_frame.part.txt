@@ -1,0 +1,29 @@
+partdown 3
+part "Button frame (draft)" {
+  material "PLA"
+  color "#6b7078"
+  made by print(walls: 4, infill: 100)
+  or made by print(walls: 4, infill: 100), material "ULTEM 9085, natural colour" (density: 1270 kg/m3)
+
+  use shell = part("shell.part")
+  use rubber = part("button_sheet.part")
+  param squeeze = 0.1 mm in 0.05..0.2 mm "Sheet squeezed by (guess)"
+  param plate = 1.2 mm in 0.8..1.6 mm "Frame thickness"
+  let mid_z = shell.height - shell.button_drop
+  let back = shell.seat_r - rubber.sheet_t + squeeze - plate
+
+  // The plate that presses the rubber sheet flat all round. Glue goes only on the raised rim outside the sheet.
+  sketch plate_plan on yz(back) {
+    outer = rect(14 mm, 9.8 mm, center: [0, mid_z], corner: 0.6 mm)
+    key = rect(2 mm, 1.2 mm, center: [3 mm, mid_z - 5.1 mm])
+    outline = outer + key
+  }
+  plate_body = extrude(plate_plan, shell.seat_r - back)
+  sketch tray_plan on yz(shell.seat_r) { outline = rect(12.2 mm, 8.2 mm, center: [0, mid_z], corner: 1 mm) }
+  tray = cut(tray_plan, depth: rubber.sheet_t - squeeze)
+  // The switch reaches in through this window. It is narrower than the button's ends, so they stop on the frame.
+  sketch window_plan on yz(shell.seat_r) { outline = rect(7.6 mm, 5.8 mm, center: [0, mid_z], corner: 0.6 mm) }
+  switch_window = cut(window_plan, depth: 4 mm)
+  frame print_bed = place(plate_body.start, at: [0, mid_z])
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}

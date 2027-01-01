@@ -1,0 +1,21 @@
+partdown 3
+part "Battery leads (keep clear)" {
+  material "Silicone rubber" (density: 1150 kg/m3)
+  color "#7a2f2f"
+  bought
+
+  use shell = part("shell.part")
+  // why: this marks the way the leads run in the photo. Keep plastic out of it.
+  // rough: the leads are drawn as a 4 mm bundle. Their soft sleeve is 8 to 10 mm wide in the photo and has to squash past the capacitors.
+  // why: they lie low enough to pass under the wire clip, below the top of the post beside them.
+  let z = 12.4 mm
+  // They lie over the volume and power switches, and dip under the wire clip between them.
+  sketch route_plan on xy(z - 2 mm) { route = stroke([[18.6 mm, -51.85 mm], [14.5 mm, -53.7 mm], [10.4 mm, -55.75 mm]], width: 4 mm) }
+  leads = extrude(route_plan, 4 mm)
+  sketch over_plan on xy(z + 0.9 mm) {
+    side_a = stroke([[43 mm, -39.5 mm], [37.5 mm, -46.4 mm], [27 mm, -50.5 mm], [18.9 mm, -51.7 mm]], width: 4 mm)
+    side_b = stroke([[10.1 mm, -55.9 mm], [3 mm, -56.9 mm], [-1 mm, -55 mm]], width: 4 mm)
+  }
+  over = extrude(over_plan, 4 mm)
+  frame base = place(origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0])
+}
